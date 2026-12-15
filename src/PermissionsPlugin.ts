@@ -8,6 +8,8 @@ import {
   adminRoute,
   t,
   ForbiddenError,
+  getLogger,
+  sendError,
   primaryKeyWhere,
   type HookContext,
 } from "@maxal_studio/kratosjs";
@@ -59,7 +61,7 @@ export async function superAdminOnly(
   next: () => Promise<void>,
 ): Promise<void> {
   if (!(await isSuperAdmin(req.authUser))) {
-    res.status(403).json({ message: t("permissions:super_admin_only") });
+    sendError(res, new ForbiddenError(t("permissions:super_admin_only")), req);
     return;
   }
   await next();
@@ -486,7 +488,7 @@ export class PermissionsPlugin extends Plugin {
     }
 
     if (!userEntity) {
-      console.warn(
+      getLogger().warn(
         `[PermissionsPlugin] Could not find a '${userEntityName}' entity to attach the role relation. ` +
           `Register the user's resource before the permissions plugin, or pass { userEntityName }.`,
       );

@@ -1,4 +1,4 @@
-import { KratosRequest, KratosReply } from "@maxal_studio/kratosjs";
+import { BadRequestError, sendError, type KratosRequest, type KratosReply } from "@maxal_studio/kratosjs";
 import { IAdminPermissions } from "./entities/AdminPermissions";
 import { getPermissionsEntity } from "./db";
 
@@ -98,10 +98,8 @@ export async function getPermissions(
       res.json({ role, resources: {}, pages: {} });
     }
   } catch (error: any) {
-    console.error("Error fetching permissions:", error);
-    res
-      .status(500)
-      .json({ message: error.message || "Failed to fetch permissions" });
+    // Logged by the panel; the client gets a generic message and the request id
+    sendError(res, error, req);
   }
 }
 
@@ -153,7 +151,7 @@ export async function savePermissions(
     const roleFromQuery = req.query.role as string | undefined;
 
     if (!role) {
-      res.status(400).json({ message: "Role is required" });
+      sendError(res, new BadRequestError("Role is required", { code: "role_required" }), req);
       return;
     }
 
@@ -197,10 +195,8 @@ export async function savePermissions(
       }),
     );
   } catch (error: any) {
-    console.error("Error saving permissions:", error);
-    res
-      .status(500)
-      .json({ message: error.message || "Failed to save permissions" });
+    // Logged by the panel; the client gets a generic message and the request id
+    sendError(res, error, req);
   }
 }
 
@@ -225,8 +221,8 @@ export async function getAllRoles(
         })),
     );
   } catch (error: any) {
-    console.error("Error fetching all roles:", error);
-    res.status(500).json({ message: error.message || "Failed to fetch roles" });
+    // Logged by the panel; the client gets a generic message and the request id
+    sendError(res, error, req);
   }
 }
 
@@ -239,9 +235,7 @@ export async function getStructure(
     const structure = await getPanelStructureData(req.panel!);
     res.json(structure);
   } catch (error: any) {
-    console.error("Error fetching permissions structure:", error);
-    res
-      .status(500)
-      .json({ message: error.message || "Failed to fetch structure" });
+    // Logged by the panel; the client gets a generic message and the request id
+    sendError(res, error, req);
   }
 }

@@ -1,4 +1,4 @@
-import { Panel, traverseComponent } from '@maxal_studio/kratosjs';
+import { Panel, getLogger, traverseComponent } from '@maxal_studio/kratosjs';
 
 /** Serialized form component (from FormBuilder.toJSON()) */
 type SerializedComponent = Record<string, any>;
@@ -190,7 +190,7 @@ export async function getPanelStructureData(panel: Panel): Promise<{
 			extractBlockIdentifiers(blocks.map((b: any) => b.toJSON()));
 		} catch (error) {
 			// If blocks() fails or times out, just continue without block identifiers
-			console.warn(`Failed to extract blocks for page ${slug}:`, error);
+			getLogger().warn(`[PermissionsPlugin] Failed to extract blocks for page ${slug}`, { error });
 		}
 
 		structure.pages[slug] = {

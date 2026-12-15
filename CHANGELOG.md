@@ -22,6 +22,11 @@ For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x
 ### Fixed
 
 - Updating a role no longer prints the submitted data to the console.
+- The `/permissions/*` API sent the raw database error message on a 500 (`ER_ACCESS_DENIED …`).
+  Errors now answer in the panel's error shape (`{ message, code, requestId }`, through
+  `panel.http({ formatError })`); unexpected ones say "Internal server error" and go to the
+  panel's logger.
+- The plugin's warnings go to `panel.logger()` instead of `console`.
 
 ### Added
 

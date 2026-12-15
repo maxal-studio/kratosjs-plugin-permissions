@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsPlugin, superAdminOnly } from './PermissionsPlugin';
 import { setSuperAdminRoleIds } from './permissionsHelper';
 import { adminPermissionsHooks } from './adminPermissionsHooks';
+import { getAllRoles } from './permissionsController';
 
 // Only super admins manage roles: a role allowed to edit roles could grant itself
 // anything, or rename itself to the `admin` slug (which is a super admin).
@@ -67,11 +68,31 @@ beforeEach(async () => {
 });
 
 function reply() {
-	const r: any = { statusCode: 200 };
+	const r: any = { statusCode: 200, headers: {} };
 	r.status = (c: number) => ((r.statusCode = c), r);
+	r.header = (name: string, value: string) => ((r.headers[name] = value), r);
 	r.json = (b: unknown) => ((r.body = b), r);
 	return r;
 }
+
+describe('error answers', () => {
+	it('answer in the panel error shape, with a code', async () => {
+		const denied = reply();
+		await superAdminOnly({ authUser: EDITOR } as any, denied, vi.fn());
+		expect(denied.body).toMatchObject({ code: 'forbidden', message: expect.any(String) });
+	});
+
+	it('never send a database error message to the client', async () => {
+		const failing = { getEm: () => ({ find: async () => { throw new Error('ER_ACCESS_DENIED for user root@10.0.0.5'); } }) };
+		const res = reply();
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await getAllRoles({ panel: failing } as any, res);
+		logged.mockRestore();
+		expect(res.statusCode).toBe(500);
+		expect(JSON.stringify(res.body)).not.toContain('ER_ACCESS_DENIED');
+		expect(res.body).toMatchObject({ code: 'internal_error' });
+	});
+});
 
 describe('role management is for super admins only', () => {
 	it('guards every /permissions/* route with superAdminOnly', () => {

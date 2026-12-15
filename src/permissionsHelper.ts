@@ -1,4 +1,4 @@
-import { AuthUser, Panel } from '@maxal_studio/kratosjs';
+import { AuthUser, Panel, getLogger } from '@maxal_studio/kratosjs';
 import { IAdminPermissions, ResourcePermission, PagePermission } from './entities/AdminPermissions';
 import { getPermissionsEm, getPermissionsEntity } from './db';
 import { traverseComponent } from './structureHelper';
@@ -51,7 +51,7 @@ async function loadRoleById(roleId: string | number): Promise<IAdminPermissions 
 	try {
 		return await getPermissionsEm().findOne<IAdminPermissions>(getPermissionsEntity(), roleId as any);
 	} catch (error) {
-		console.error(`[PermissionsPlugin] Error loading role ${roleId}:`, error);
+		getLogger().error(`[PermissionsPlugin] Error loading role ${roleId}`, { error });
 		return null;
 	}
 }
@@ -733,7 +733,7 @@ function getResourceFieldNames(panel: Panel | null, resourceSlug: string): Resou
 		fieldNamesCache.set(ResourceClass, names);
 		return names;
 	} catch (error) {
-		console.error(`[PermissionsPlugin] Error reading the form and table of ${resourceSlug}:`, error);
+		getLogger().error(`[PermissionsPlugin] Error reading the form and table of ${resourceSlug}`, { error });
 		return empty;
 	}
 }
