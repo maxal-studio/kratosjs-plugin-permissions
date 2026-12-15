@@ -221,6 +221,38 @@ describe('only super admins assign roles', () => {
 			hooks.some(([rc, h]) => rc === UserResource && h.beforeUpdate && h.beforeCreate && h.beforeDelete),
 		).toBe(true);
 	});
+
+	it('also guards user resources registered after the plugin (by a later plugin), once each', async () => {
+		const User = { name: 'User', addProperty: () => {} };
+		class UserResource {
+			static entity = User;
+			static getSlug = () => 'users';
+		}
+		class StaffAccountResource {
+			static entity = User;
+			static getSlug = () => 'staff-accounts';
+		}
+		const resources = new Map<string, any>([['users', { resourceClass: UserResource }]]);
+		const hooks: any[] = [];
+		const panel = fakePanel();
+		const p = new Proxy(panel.panel, {
+			get: (t: any, prop: string) =>
+				prop === 'getResources'
+					? () => resources
+					: prop === 'registerResourceHooks'
+						? (rc: unknown, h: any) => hooks.push([rc, h])
+						: t[prop],
+		});
+		const plugin = new PermissionsPlugin();
+		await plugin.register(p);
+		// A plugin registered after this one adds a second resource on the user entity
+		resources.set('staff-accounts', { resourceClass: StaffAccountResource });
+		await plugin.boot?.({} as any, p);
+
+		const guarded = (rc: unknown) => hooks.filter(([r, h]) => r === rc && h.beforeCreate && h.beforeUpdate && h.beforeDelete);
+		expect(guarded(StaffAccountResource)).toHaveLength(1);
+		expect(guarded(UserResource)).toHaveLength(1);
+	});
 });
 
 describe('record values follow column permissions', () => {

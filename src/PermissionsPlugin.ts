@@ -158,6 +158,8 @@ export interface PermissionsPluginOptions {
  */
 export class PermissionsPlugin extends Plugin {
   private readonly options: PermissionsPluginOptions;
+  /** Resources on the user entity that already carry {@link roleAssignmentHooks}. */
+  private readonly guardedUserResources = new Set<unknown>();
 
   constructor(options: PermissionsPluginOptions = {}) {
     super();
@@ -473,19 +475,7 @@ export class PermissionsPlugin extends Plugin {
   ): void {
     const userEntityName = this.options.userEntityName ?? "User";
 
-    let userEntity: any | undefined;
-    for (const registered of panel.getResources().values()) {
-      const entity = (registered.resourceClass as any).entity;
-      const name = entity?.name ?? entity?.meta?.className;
-      if (entity && name === userEntityName) {
-        userEntity = entity;
-        // Every resource on the user entity: only super admins may assign roles
-        panel.registerResourceHooks(
-          registered.resourceClass,
-          roleAssignmentHooks(userEntity),
-        );
-      }
-    }
+    const userEntity = this.guardUserResources(panel);
 
     if (!userEntity) {
       getLogger().warn(
@@ -508,6 +498,36 @@ export class PermissionsPlugin extends Plugin {
       nullable: true,
     });
     userEntity.__kratosRolePatched = true;
+  }
+
+  /**
+   * Attach {@link roleAssignmentHooks} to every resource on the user entity that doesn't
+   * have them yet, and return the user entity (when one is registered). Runs at register
+   * and again at boot: a plugin registered after this one may add a resource on the user
+   * entity, and it must not be able to set roles unguarded.
+   */
+  private guardUserResources(panel: Panel): any | undefined {
+    const userEntityName = this.options.userEntityName ?? "User";
+    let userEntity: any | undefined;
+    for (const registered of panel.getResources().values()) {
+      const entity = (registered.resourceClass as any).entity;
+      const name = entity?.name ?? entity?.meta?.className;
+      if (!entity || name !== userEntityName) continue;
+      userEntity ??= entity;
+      if (this.guardedUserResources.has(registered.resourceClass)) continue;
+      this.guardedUserResources.add(registered.resourceClass);
+      // Every resource on the user entity: only super admins may assign roles
+      panel.registerResourceHooks(registered.resourceClass, roleAssignmentHooks(entity));
+    }
+    return userEntity;
+  }
+
+  /**
+   * After every plugin registered (the ORM is up): guard the user resources registered
+   * after this plugin, e.g. by a plugin later in `panel.plugins([...])`.
+   */
+  boot(_em: unknown, panel: Panel): void {
+    this.guardUserResources(panel);
   }
 
   /**

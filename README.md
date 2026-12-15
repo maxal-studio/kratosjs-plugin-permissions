@@ -87,8 +87,11 @@ A super admin bypasses every permission check, and only a super admin manages ro
 - the **Permissions** page and its `/permissions/*` API answer `403` to everyone else;
 - the roles resource (`admin-roles`) is hidden from other roles and refuses their create,
   edit, delete and actions, whatever the role was granted;
-- on the user resource, only a super admin can set or change a user's `role` (an unchanged
-  role passes, so other staff can still edit users they may edit);
+- on every resource on the user entity, only a super admin can set or change a user's `role`
+  (an unchanged role passes, so other staff can still edit users they may edit). A create
+  that sets a role answers `403` unless the request's user is a super admin; with no request
+  user (a script calling `panel.createResourceInstance(...)`) it is refused too. Resources on
+  the user entity that another plugin registers later are guarded when the panel boots;
 - only a super admin can edit or delete a super admin user: a role that may edit users can't
   change a super admin's password or email to take over the account.
 
@@ -103,6 +106,14 @@ configured, or — by default — when its slug (`AdminPermissions.role`) is `ad
 // Or register the id at runtime (e.g. from a seeder, once it exists):
 PermissionsPlugin.markSuperAdminRole(adminRole.id);
 ```
+
+Because a create that sets a role needs a super-admin user:
+
+- seed users and roles with the EntityManager directly (as below): it doesn't run resource
+  hooks. A seeder that creates users through the resource pipeline with a `role` gets `403`;
+- give the user form's `role` select no default value: with one, a user manager who isn't a
+  super admin gets `403` on create unless they clear the field;
+- custom actions and relation creates that set a role must be run by a super admin.
 
 Seed an admin role and link your admin user to it (`src/index.ts` start callback):
 
@@ -140,7 +151,9 @@ if (admin && !(admin as any).role) {
 A role's field and column permissions apply to the record data the API sends, not only to the
 form and table it shows:
 
-- lists send the columns the role may see (a form-only field follows its field permission);
+- lists and exports send the columns the role may see (a form-only field follows its field
+  permission; a table-only column, such as a computed or `getStateUsing` one, is removed
+  when the role can't see it or its saved `columns` don't list it);
 - a single record (view, edit) sends the fields the role may see (a table-only column
   follows its column permission);
 - a hidden dotted column (`team.budget`) removes that value from the populated relation;

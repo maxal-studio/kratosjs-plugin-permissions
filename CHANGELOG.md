@@ -6,7 +6,8 @@ For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x
 
 ### Action needed
 
-- Check roles that hide table columns: a single record (view, edit) now also leaves out a table-only column the role can't see, and a column missing from a role's permissions is hidden there too.
+- Check roles that hide table columns. Table-only columns (computed or `getStateUsing` columns that are not form fields) the role can't see, or that are missing from the role's saved `columns`, are now removed from `/list` answers and from exports, and from single records (view, edit). A column missing from a role's permissions is hidden: grant each column the role needs.
+- Any create that sets a user's `role` is refused with `403` unless the request's user is a super admin, and a create with no request user counts as not a super admin. This covers seeders and scripts that create users through the resource pipeline (`panel.createResourceInstance(...)`), custom actions and relation creates run by staff who aren't super admins, and user forms whose `role` select has a default value (a non-super-admin creating a user gets `403` unless the field is cleared). Seed users and their roles with the EntityManager directly (`em.create(User, { ..., role })`, as in the README), which doesn't run resource hooks; give user forms no default role.
 - Upgrade `@maxal_studio/kratosjs` and `@maxal_studio/kratosjs-react` to `^4.0.0` together with this plugin.
 - Only super admins can now manage roles (see Security). Make sure the staff who manage roles have a super-admin role (slug `admin`, or an id in `superAdminRoleIds` / `markSuperAdminRole()`).
 - On PostgreSQL or SQLite, start the panel with `{ migrate: false, updateSchema: true }`: the bundled migration is written for MySQL and MariaDB (the README used to say PostgreSQL was supported).
@@ -16,7 +17,7 @@ For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x
 - Column permissions now also remove the values of table-only columns (columns that are not form fields) and of dotted columns (`team.budget`) from the records the API sends. Before, a hidden `salary` column disappeared from the table but its value was still in the list response.
 - The Permissions page and its `/permissions/*` API answer `403` unless the user is a super admin. Before, any signed-in user could read and rewrite every role's permissions.
 - The roles resource (`admin-roles`) is hidden from, and refuses create, edit, delete and actions by, every role but super admins, whatever was granted.
-- On the user resource, only a super admin can set or change a user's `role`. An unchanged role passes.
+- On the user resource, only a super admin can set or change a user's `role`. An unchanged role passes. The rule covers every resource on the user entity, also one registered after the plugin (by a plugin later in `panel.plugins([...])`): those are guarded when the panel boots.
 - Only a super admin can edit or delete a super admin user. Before, a role allowed to edit users could change a super admin's password or email and sign in as them.
 
 ### Fixed
