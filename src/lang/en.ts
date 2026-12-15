@@ -1,6 +1,7 @@
 const en = {
 	'page.label': 'Permissions',
 	navGroup: 'System',
+	super_admin_only: 'Only super admins can manage roles and permissions',
 	label: 'Role',
 	plural: 'Roles',
 

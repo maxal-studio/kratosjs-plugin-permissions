@@ -52,7 +52,6 @@ export const adminPermissionsHooks: ResourceHooks = {
 	],
 	beforeUpdate: [
 		async (ctx: HookContext) => {
-			console.log('beforeUpdate', ctx.input.data);
 			if (ctx.input.data?.[0]) {
 				const data = ctx.input.data[0];
 				// If name is being updated and role is not explicitly set, regenerate role from name

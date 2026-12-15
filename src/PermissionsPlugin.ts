@@ -6,6 +6,10 @@ import {
   KratosRequest,
   KratosReply,
   adminRoute,
+  t,
+  ForbiddenError,
+  primaryKeyWhere,
+  type HookContext,
 } from "@maxal_studio/kratosjs";
 import { PermissionsPage } from "./PermissionsPage";
 import {
@@ -19,6 +23,8 @@ import {
   isSuperAdmin,
   setSuperAdminRoleIds,
   addSuperAdminRoleId,
+  ROLE_RESOURCE_SLUG,
+  PERMISSIONS_PAGE_SLUG,
 } from "./permissionsHelper";
 import {
   getPermissions,
@@ -42,6 +48,67 @@ let panelInstance: Panel | null = null;
 // Store the driver-specific AdminPermissions entity so controllers/helpers can
 // pass the entity reference to MikroORM (v7 no longer accepts string entity names)
 let entityInstance: EntitySchema<IAdminPermissions> | null = null;
+
+/**
+ * Route middleware: 403 unless the signed-in user is a super admin. Guards the
+ * Permissions page's endpoints (reading and saving every role's permissions).
+ */
+export async function superAdminOnly(
+  req: KratosRequest,
+  res: KratosReply,
+  next: () => Promise<void>,
+): Promise<void> {
+  if (!(await isSuperAdmin(req.authUser))) {
+    res.status(403).json({ message: t("permissions:super_admin_only") });
+    return;
+  }
+  await next();
+}
+
+/** The role id a `role` value refers to: an id, a `{ id }` reference, or none. */
+function roleIdOf(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "object") {
+    const ref = value as { id?: unknown; _id?: unknown };
+    const id = ref.id ?? ref._id;
+    return id === null || id === undefined ? null : String(id);
+  }
+  return String(value);
+}
+
+/**
+ * Hooks for the user resource: only a super admin may set or change a user's `role`.
+ * A role allowed to edit users could otherwise give itself (or anyone) the admin role.
+ * An unchanged role passes, so editing other fields with a form that resends it works.
+ */
+export function roleAssignmentHooks(userEntity: unknown) {
+  const guard = async (ctx: HookContext) => {
+    const rows = (ctx.input.data ?? []).filter(
+      (row: any) => row && typeof row === "object" && "role" in row,
+    );
+    if (rows.length === 0 || (await isSuperAdmin(ctx.user))) return;
+
+    if (ctx.operation === "create") {
+      if (rows.some((row: any) => roleIdOf(row.role) !== null)) {
+        throw new ForbiddenError(t("permissions:super_admin_only"));
+      }
+      return;
+    }
+
+    const em = (ctx.adapter as any).getEm();
+    for (const id of ctx.input.ids ?? []) {
+      const existing: any = await em.findOne(
+        userEntity as any,
+        primaryKeyWhere(em, userEntity, id) as any,
+      );
+      const current = roleIdOf(existing?.role);
+      if (rows.some((row: any) => roleIdOf(row.role) !== current)) {
+        throw new ForbiddenError(t("permissions:super_admin_only"));
+      }
+    }
+  };
+  return { beforeCreate: [guard], beforeUpdate: [guard] };
+}
 
 /**
  * Options for the permissions plugin.
@@ -141,14 +208,16 @@ export class PermissionsPlugin extends Plugin {
 
         const permissions = await getPermissionsForRole(user.role);
 
-        // Filter resources based on permissions
+        // Filter resources based on permissions (role management: super admins only)
         const filteredResources = metadata.resources.filter((resource) => {
+          if (resource.slug === ROLE_RESOURCE_SLUG) return false;
           const resourcePermission = permissions.resources[resource.slug];
           return resourcePermission && resourcePermission.access === true;
         });
 
         // Filter pages based on permissions
         const filteredPages = metadata.pages.filter((page) => {
+          if (page.slug === PERMISSIONS_PAGE_SLUG) return false;
           const pagePermission = permissions.pages[page.slug];
           return pagePermission && pagePermission.access === true;
         });
@@ -274,6 +343,16 @@ export class PermissionsPlugin extends Plugin {
           return capabilities;
         }
 
+        // Roles are managed by super admins only (see ROLE_RESOURCE_SLUG)
+        if (resourceSlug === ROLE_RESOURCE_SLUG) {
+          return {
+            canCreate: false,
+            canEdit: false,
+            canDelete: false,
+            canView: false,
+          };
+        }
+
         // Check permissions for this role
         const permissions = await getPermissionsForRole(user.role);
         const resourcePermission = permissions.resources[resourceSlug];
@@ -313,10 +392,12 @@ export class PermissionsPlugin extends Plugin {
     // panel's base path (the client calls `${apiBaseUrl}/permissions/*`) and requires
     // auth. Without it, `route()` would register them bare, public, and top-level —
     // exposing the permission structure and, worse, letting anyone POST /save.
+    // Signed in is not enough either: only super admins manage roles.
     panel.route(
       "get",
       "/permissions/data",
       adminRoute(panel),
+      superAdminOnly,
       async (req: KratosRequest, res: KratosReply) => {
         // Attach panel to request for controller
         req.panel = panel;
@@ -328,6 +409,7 @@ export class PermissionsPlugin extends Plugin {
       "post",
       "/permissions/save",
       adminRoute(panel),
+      superAdminOnly,
       async (req: KratosRequest, res: KratosReply) => {
         // Attach panel to request for controller
         req.panel = panel;
@@ -339,6 +421,7 @@ export class PermissionsPlugin extends Plugin {
       "get",
       "/permissions/roles",
       adminRoute(panel),
+      superAdminOnly,
       async (req: KratosRequest, res: KratosReply) => {
         // Attach panel to request for controller
         req.panel = panel;
@@ -350,6 +433,7 @@ export class PermissionsPlugin extends Plugin {
       "get",
       "/permissions/structure",
       adminRoute(panel),
+      superAdminOnly,
       async (req: KratosRequest, res: KratosReply) => {
         req.panel = panel;
         await getStructure(req, res);
@@ -375,7 +459,11 @@ export class PermissionsPlugin extends Plugin {
       const name = entity?.name ?? entity?.meta?.className;
       if (entity && name === userEntityName) {
         userEntity = entity;
-        break;
+        // Every resource on the user entity: only super admins may assign roles
+        panel.registerResourceHooks(
+          registered.resourceClass,
+          roleAssignmentHooks(userEntity),
+        );
       }
     }
 

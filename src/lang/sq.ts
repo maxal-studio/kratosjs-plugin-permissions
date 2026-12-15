@@ -1,6 +1,7 @@
 const sq = {
 	'page.label': 'Lejet',
 	navGroup: 'Sistemi',
+	super_admin_only: 'Vetëm super administratorët mund të menaxhojnë rolet dhe lejet',
 	label: 'Roli',
 	plural: 'Rolet',
 

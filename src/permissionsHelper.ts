@@ -4,6 +4,14 @@ import { getPermissionsEm, getPermissionsEntity } from './db';
 import { traverseComponent } from './structureHelper';
 
 /**
+ * Role management is for super admins only: the roles resource and the Permissions page.
+ * A role allowed to edit roles could grant itself anything, or rename itself to the
+ * `admin` slug and become a super admin, so no permission entry can open them.
+ */
+export const ROLE_RESOURCE_SLUG = 'admin-roles';
+export const PERMISSIONS_PAGE_SLUG = 'permissions';
+
+/**
  * Default deny permissions (used when no permissions found for a role)
  */
 const DEFAULT_DENY_PERMISSIONS = {
@@ -190,6 +198,9 @@ export async function canRunAction(
 	if (await isSuperAdmin(user)) {
 		return true;
 	}
+	if (resourceSlug === ROLE_RESOURCE_SLUG) {
+		return false;
+	}
 	const permissions = await getPermissionsForRole(user.role);
 	return hasActionAccess(permissions, user.role, resourceSlug, actionName);
 }
@@ -336,6 +347,9 @@ export async function hasPageAccess(user: AuthUser | undefined, pageSlug: string
 	// Super admins bypass every check
 	if (await isSuperAdmin(user)) {
 		return true;
+	}
+	if (pageSlug === PERMISSIONS_PAGE_SLUG) {
+		return false;
 	}
 
 	const permissions = await getPermissionsForRole(user.role);

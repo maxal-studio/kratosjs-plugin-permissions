@@ -1,0 +1,30 @@
+# Changelog
+
+## 4.0.0
+
+For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x`.
+
+### Action needed
+
+- Upgrade `@maxal_studio/kratosjs` and `@maxal_studio/kratosjs-react` to `^4.0.0` together with this plugin.
+- Only super admins can now manage roles (see Security). Make sure the staff who manage roles have a super-admin role (slug `admin`, or an id in `superAdminRoleIds` / `markSuperAdminRole()`).
+- On PostgreSQL or SQLite, start the panel with `{ migrate: false, updateSchema: true }`: the bundled migration is written for MySQL and MariaDB (the README used to say PostgreSQL was supported).
+
+### Security
+
+- The Permissions page and its `/permissions/*` API answer `403` unless the user is a super admin. Before, any signed-in user could read and rewrite every role's permissions.
+- The roles resource (`admin-roles`) is hidden from, and refuses create, edit, delete and actions by, every role but super admins, whatever was granted.
+- On the user resource, only a super admin can set or change a user's `role`. An unchanged role passes.
+
+### Fixed
+
+- Updating a role no longer prints the submitted data to the console.
+
+### Added
+
+- `superAdminOnly` route middleware and `roleAssignmentHooks()` are exported.
+- Tests for the rules above.
+
+### Documentation
+
+- README: the client loads itself in CLI-scaffolded apps, the super-admin rules and the database note.

@@ -19,6 +19,9 @@ role concept comes entirely from this plugin.
 npm install @maxal_studio/kratosjs-plugin-permissions
 ```
 
+Version 4 needs `@maxal_studio/kratosjs` `^4.0.0`. For KratosJs 3, install
+`@maxal_studio/kratosjs-plugin-permissions@3`.
+
 ## Register
 
 **Server** (`src/index.ts`):
@@ -34,6 +37,11 @@ Panel.make("admin")
 The plugin attaches the `role` relation to the entity named `User` by default. If your
 user entity has a different name, pass it: `new PermissionsPlugin({ userEntityName: 'Account' })`.
 Make sure the user's resource is registered **before** the plugin so the entity can be found.
+
+**Client:** nothing to do in an app scaffolded by the KratosJs CLI: the plugin declares its
+client (the Permissions page) in `package.json`, and the admin entry's `virtual:kratos-client`
+import bundles it. If your admin entry lists plugins by hand, add
+`@maxal_studio/kratosjs-plugin-permissions/client` to `mountAdminPanel({ plugins: [...] })`.
 
 ## Add the role field to your user resource
 
@@ -74,7 +82,16 @@ Since `role` is added the user, admins would need to logout/login so their JWT t
 
 ## Super admins
 
-A super admin bypasses every permission check. A role is a super admin when its id is
+A super admin bypasses every permission check, and only a super admin manages roles:
+
+- the **Permissions** page and its `/permissions/*` API answer `403` to everyone else;
+- the roles resource (`admin-roles`) is hidden from other roles and refuses their create,
+  edit, delete and actions, whatever the role was granted;
+- on the user resource, only a super admin can set or change a user's `role` (an unchanged
+  role passes, so other staff can still edit users they may edit).
+
+A role that could edit roles, or its own `role`, could grant itself anything: these rules hold
+regardless of the permissions you save. A role is a super admin when its id is
 configured, or — by default — when its slug (`AdminPermissions.role`) is `admin`.
 
 ```ts
@@ -112,9 +129,9 @@ if (admin && !(admin as any).role) {
 }
 ```
 
-> **SQL note:** the plugin's bundled migration targets MySQL/MariaDB/Postgres. On SQLite,
-> start the panel with `{ migrate: false, updateSchema: true }` so the schema generator
-> creates the `admin_permissions` table and the user `role` foreign key.
+> **SQL note:** the plugin's bundled migration is written for MySQL and MariaDB. On
+> PostgreSQL or SQLite, start the panel with `{ migrate: false, updateSchema: true }` so the
+> schema generator creates the `admin_permissions` table and the user `role` foreign key.
 
 ## Disabling / uninstalling the plugin
 

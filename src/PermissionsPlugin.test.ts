@@ -1,0 +1,170 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PermissionsPlugin, superAdminOnly } from './PermissionsPlugin';
+import { setSuperAdminRoleIds } from './permissionsHelper';
+import { adminPermissionsHooks } from './adminPermissionsHooks';
+
+// Only super admins manage roles: a role allowed to edit roles could grant itself
+// anything, or rename itself to the `admin` slug (which is a super admin).
+
+const SUPER = { id: 1, role: 1 } as any;
+// Role 2 ("editor") is granted full access to the roles resource and the Permissions page
+const EDITOR = { id: 2, role: 2 } as any;
+const roles: Record<string, any> = {
+	'1': { id: 1, role: 'super', resources: {}, pages: {} },
+	'2': {
+		id: 2,
+		role: 'editor',
+		resources: {
+			'admin-roles': { access: true, read: true, create: true, update: true, delete: true, actions: ['edit'] },
+			posts: { access: true, read: true, create: true, update: true, delete: true },
+		},
+		pages: { permissions: { access: true } },
+	},
+};
+
+function fakePanel() {
+	const hooks: Record<string, any> = {};
+	const routes: any[][] = [];
+	const em = { findOne: async (_entity: unknown, id: unknown) => roles[String(id)] ?? null };
+	const panel: any = new Proxy(
+		{
+			getDriverKind: () => 'sql',
+			getResources: () => new Map(),
+			getEm: () => em,
+			getBasePath: () => '/kratosjs/api',
+			route: (...args: any[]) => routes.push(args),
+		},
+		{
+			get(target: any, prop: string) {
+				if (prop in target) return target[prop];
+				if (prop.startsWith('register') && prop.endsWith('Hook')) return (fn: any) => (hooks[prop] = fn);
+				return () => {};
+			},
+		},
+	);
+	return { panel, hooks, routes };
+}
+
+let ctx: ReturnType<typeof fakePanel>;
+
+beforeEach(async () => {
+	ctx = fakePanel();
+	await new PermissionsPlugin({ superAdminRoleIds: [1] }).register(ctx.panel);
+	setSuperAdminRoleIds([1]);
+});
+
+function reply() {
+	const r: any = { statusCode: 200 };
+	r.status = (c: number) => ((r.statusCode = c), r);
+	r.json = (b: unknown) => ((r.body = b), r);
+	return r;
+}
+
+describe('role management is for super admins only', () => {
+	it('guards every /permissions/* route with superAdminOnly', () => {
+		const paths = ctx.routes.map(args => args[1]);
+		expect(paths).toEqual(['/permissions/data', '/permissions/save', '/permissions/roles', '/permissions/structure']);
+		for (const args of ctx.routes) expect(args).toContain(superAdminOnly);
+	});
+
+	it('superAdminOnly answers 403 to a role granted the Permissions page, and passes a super admin', async () => {
+		const next = vi.fn();
+		const denied = reply();
+		await superAdminOnly({ authUser: EDITOR } as any, denied, next);
+		expect(denied.statusCode).toBe(403);
+		expect(next).not.toHaveBeenCalled();
+
+		await superAdminOnly({ authUser: SUPER } as any, reply(), next);
+		expect(next).toHaveBeenCalledOnce();
+	});
+
+	it('denies every operation and action on admin-roles to other roles, whatever they were granted', async () => {
+		const all = { canCreate: true, canEdit: true, canDelete: true, canView: true };
+		const caps = ctx.hooks.registerCapabilitiesFilterHook;
+		expect(await caps(all, 'admin-roles', EDITOR)).toEqual({
+			canCreate: false,
+			canEdit: false,
+			canDelete: false,
+			canView: false,
+		});
+		expect(await caps(all, 'posts', EDITOR)).toEqual(all);
+		expect(await caps(all, 'admin-roles', SUPER)).toEqual(all);
+
+		const action = ctx.hooks.registerActionAccessCheckHook;
+		expect(await action('edit', 'admin-roles', EDITOR)).toBe(false);
+		expect(await action('edit', 'admin-roles', SUPER)).toBe(true);
+	});
+
+	it('hides the Permissions page and the roles resource from other roles', async () => {
+		const page = ctx.hooks.registerPageAccessCheckHook;
+		expect(await page('permissions', EDITOR)).toBe(false);
+		expect(await page('permissions', SUPER)).toBe(true);
+
+		const metadata = ctx.hooks.registerMetadataFilterHook;
+		const result = await metadata(
+			{ resources: [{ slug: 'admin-roles' }, { slug: 'posts' }], pages: [{ slug: 'permissions' }] },
+			EDITOR,
+		);
+		expect(result.resources.map((r: any) => r.slug)).toEqual(['posts']);
+		expect(result.pages).toEqual([]);
+	});
+});
+
+describe('role hooks', () => {
+	it('do not log the submitted data', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		await adminPermissionsHooks.beforeUpdate![0]({ input: { data: [{ name: 'Content Editors' }] } } as any);
+		expect(log).not.toHaveBeenCalled();
+		log.mockRestore();
+	});
+});
+
+describe('only super admins assign roles', () => {
+	const userEntity = {};
+	const stored: Record<string, any> = { u7: { id: 'u7', role: { id: 2 } } };
+	const userEm = {
+		getMetadata: () => ({ find: () => ({ primaryKeys: ['id'], properties: { id: { type: 'string' } } }) }),
+		findOne: async (_e: unknown, where: any) => stored[where.id] ?? null,
+	};
+	const ctx = (operation: string, data: any, user: any, ids?: string[]) =>
+		({ operation, input: { data: [data], ids }, user, adapter: { getEm: () => userEm } }) as any;
+	let guard: (c: any) => Promise<void>;
+
+	beforeEach(async () => {
+		const { roleAssignmentHooks } = await import('./PermissionsPlugin');
+		guard = roleAssignmentHooks(userEntity).beforeUpdate[0];
+	});
+
+	it('refuses a role change, or a new user with a role, by a role that may edit users', async () => {
+		await expect(guard(ctx('update', { role: 1 }, EDITOR, ['u7']))).rejects.toMatchObject({ status: 403 });
+		await expect(guard(ctx('update', { role: null }, EDITOR, ['u7']))).rejects.toMatchObject({ status: 403 });
+		await expect(guard(ctx('create', { email: 'x@y.z', role: 1 }, EDITOR))).rejects.toMatchObject({ status: 403 });
+	});
+
+	it('lets an unchanged role, a form without role, and super admins through', async () => {
+		await expect(guard(ctx('update', { name: 'Ann', role: 2 }, EDITOR, ['u7']))).resolves.toBeUndefined();
+		await expect(guard(ctx('update', { name: 'Ann', role: { id: '2' } }, EDITOR, ['u7']))).resolves.toBeUndefined();
+		await expect(guard(ctx('update', { name: 'Ann' }, EDITOR, ['u7']))).resolves.toBeUndefined();
+		await expect(guard(ctx('create', { email: 'x@y.z', role: null }, EDITOR))).resolves.toBeUndefined();
+		await expect(guard(ctx('update', { role: 1 }, SUPER, ['u7']))).resolves.toBeUndefined();
+	});
+
+	it('is registered on the user resource by register()', async () => {
+		class UserResource {
+			static entity = { name: 'User', addProperty: () => {} };
+			static getSlug = () => 'users';
+		}
+		const hooks: any[] = [];
+		const panel = fakePanel();
+		const p = new Proxy(panel.panel, {
+			get: (t: any, prop: string) =>
+				prop === 'getResources'
+					? () => new Map([['users', { resourceClass: UserResource }]])
+					: prop === 'registerResourceHooks'
+						? (rc: unknown, h: any) => hooks.push([rc, h])
+						: t[prop],
+		});
+		await new PermissionsPlugin().register(p);
+		expect(hooks.some(([rc, h]) => rc === UserResource && h.beforeUpdate && h.beforeCreate)).toBe(true);
+	});
+});
