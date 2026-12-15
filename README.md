@@ -88,7 +88,9 @@ A super admin bypasses every permission check, and only a super admin manages ro
 - the roles resource (`admin-roles`) is hidden from other roles and refuses their create,
   edit, delete and actions, whatever the role was granted;
 - on the user resource, only a super admin can set or change a user's `role` (an unchanged
-  role passes, so other staff can still edit users they may edit).
+  role passes, so other staff can still edit users they may edit);
+- only a super admin can edit or delete a super admin user: a role that may edit users can't
+  change a super admin's password or email to take over the account.
 
 A role that could edit roles, or its own `role`, could grant itself anything: these rules hold
 regardless of the permissions you save. A role is a super admin when its id is

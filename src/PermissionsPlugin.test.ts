@@ -121,7 +121,10 @@ describe('role hooks', () => {
 
 describe('only super admins assign roles', () => {
 	const userEntity = {};
-	const stored: Record<string, any> = { u7: { id: 'u7', role: { id: 2 } } };
+	const stored: Record<string, any> = {
+		u7: { id: 'u7', role: { id: 2 } },
+		root: { id: 'root', role: { id: 1 } },
+	};
 	const userEm = {
 		getMetadata: () => ({ find: () => ({ primaryKeys: ['id'], properties: { id: { type: 'string' } } }) }),
 		findOne: async (_e: unknown, where: any) => stored[where.id] ?? null,
@@ -149,6 +152,21 @@ describe('only super admins assign roles', () => {
 		await expect(guard(ctx('update', { role: 1 }, SUPER, ['u7']))).resolves.toBeUndefined();
 	});
 
+	it("refuses to update or delete a super admin's account, unless a super admin does it", async () => {
+		const { roleAssignmentHooks } = await import('./PermissionsPlugin');
+		const del = roleAssignmentHooks(userEntity).beforeDelete[0];
+		await expect(guard(ctx('update', { password: 'mine-now' }, EDITOR, ['root']))).rejects.toMatchObject({
+			status: 403,
+		});
+		await expect(guard(ctx('update', { email: 'me@evil.test' }, EDITOR, ['root']))).rejects.toMatchObject({
+			status: 403,
+		});
+		await expect(del({ operation: 'delete', input: { ids: ['root'] }, user: EDITOR, adapter: { getEm: () => userEm } })).rejects.toMatchObject({ status: 403 });
+		await expect(del({ operation: 'delete', input: { ids: ['u7'] }, user: EDITOR, adapter: { getEm: () => userEm } })).resolves.toBeUndefined();
+		await expect(guard(ctx('update', { password: 'new' }, SUPER, ['root']))).resolves.toBeUndefined();
+		await expect(del({ operation: 'delete', input: { ids: ['root'] }, user: SUPER, adapter: { getEm: () => userEm } })).resolves.toBeUndefined();
+	});
+
 	it('is registered on the user resource by register()', async () => {
 		class UserResource {
 			static entity = { name: 'User', addProperty: () => {} };
@@ -165,6 +183,8 @@ describe('only super admins assign roles', () => {
 						: t[prop],
 		});
 		await new PermissionsPlugin().register(p);
-		expect(hooks.some(([rc, h]) => rc === UserResource && h.beforeUpdate && h.beforeCreate)).toBe(true);
+		expect(
+			hooks.some(([rc, h]) => rc === UserResource && h.beforeUpdate && h.beforeCreate && h.beforeDelete),
+		).toBe(true);
 	});
 });

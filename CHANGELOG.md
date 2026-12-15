@@ -15,6 +15,7 @@ For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x
 - The Permissions page and its `/permissions/*` API answer `403` unless the user is a super admin. Before, any signed-in user could read and rewrite every role's permissions.
 - The roles resource (`admin-roles`) is hidden from, and refuses create, edit, delete and actions by, every role but super admins, whatever was granted.
 - On the user resource, only a super admin can set or change a user's `role`. An unchanged role passes.
+- Only a super admin can edit or delete a super admin user. Before, a role allowed to edit users could change a super admin's password or email and sign in as them.
 
 ### Fixed
 

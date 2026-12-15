@@ -77,16 +77,33 @@ function roleIdOf(value: unknown): string | null {
 }
 
 /**
- * Hooks for the user resource: only a super admin may set or change a user's `role`.
- * A role allowed to edit users could otherwise give itself (or anyone) the admin role.
+ * Hooks for every resource on the user entity. A user who is not a super admin may not:
+ * - set a user's `role` on create, or change it on update;
+ * - update or delete a super admin user (their password, email or account).
  * An unchanged role passes, so editing other fields with a form that resends it works.
+ * Super admins may do all of these.
  */
 export function roleAssignmentHooks(userEntity: unknown) {
+  const loadUsers = async (ctx: HookContext) => {
+    const em = (ctx.adapter as any).getEm();
+    const users: any[] = [];
+    for (const id of ctx.input.ids ?? []) {
+      users.push(
+        await em.findOne(userEntity as any, primaryKeyWhere(em, userEntity, id) as any),
+      );
+    }
+    return users;
+  };
+  const isSuperAdminUser = (user: any) => {
+    const roleId = roleIdOf(user?.role);
+    return roleId === null ? Promise.resolve(false) : isSuperAdmin({ role: roleId } as any);
+  };
+
   const guard = async (ctx: HookContext) => {
+    if (await isSuperAdmin(ctx.user)) return;
     const rows = (ctx.input.data ?? []).filter(
       (row: any) => row && typeof row === "object" && "role" in row,
     );
-    if (rows.length === 0 || (await isSuperAdmin(ctx.user))) return;
 
     if (ctx.operation === "create") {
       if (rows.some((row: any) => roleIdOf(row.role) !== null)) {
@@ -95,19 +112,20 @@ export function roleAssignmentHooks(userEntity: unknown) {
       return;
     }
 
-    const em = (ctx.adapter as any).getEm();
-    for (const id of ctx.input.ids ?? []) {
-      const existing: any = await em.findOne(
-        userEntity as any,
-        primaryKeyWhere(em, userEntity, id) as any,
-      );
-      const current = roleIdOf(existing?.role);
-      if (rows.some((row: any) => roleIdOf(row.role) !== current)) {
+    // update and delete
+    for (const existing of await loadUsers(ctx)) {
+      if (await isSuperAdminUser(existing)) {
         throw new ForbiddenError(t("permissions:super_admin_only"));
+      }
+      if (ctx.operation === "update") {
+        const current = roleIdOf(existing?.role);
+        if (rows.some((row: any) => roleIdOf(row.role) !== current)) {
+          throw new ForbiddenError(t("permissions:super_admin_only"));
+        }
       }
     }
   };
-  return { beforeCreate: [guard], beforeUpdate: [guard] };
+  return { beforeCreate: [guard], beforeUpdate: [guard], beforeDelete: [guard] };
 }
 
 /**

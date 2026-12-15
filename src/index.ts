@@ -1,4 +1,4 @@
-export { PermissionsPlugin } from './PermissionsPlugin';
+export { PermissionsPlugin, superAdminOnly, roleAssignmentHooks } from './PermissionsPlugin';
 export { PermissionsPage } from './PermissionsPage';
 export { PermissionsEditorBlock } from './PermissionsEditorBlock';
 export { AdminPermissionsResource } from './AdminPermissionsResource';
