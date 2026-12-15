@@ -135,6 +135,20 @@ if (admin && !(admin as any).role) {
 > PostgreSQL or SQLite, start the panel with `{ migrate: false, updateSchema: true }` so the
 > schema generator creates the `admin_permissions` table and the user `role` foreign key.
 
+## Fields and columns
+
+A role's field and column permissions apply to the record data the API sends, not only to the
+form and table it shows:
+
+- lists send the columns the role may see (a form-only field follows its field permission);
+- a single record (view, edit) sends the fields the role may see (a table-only column
+  follows its column permission);
+- a hidden dotted column (`team.budget`) removes that value from the populated relation;
+- values under names that are neither form fields nor columns (computed values, values a
+  hook adds) pass unchanged. Super admins get everything.
+
+A column or field the role's permissions don't list is hidden: grant each one the role needs.
+
 ## Disabling / uninstalling the plugin
 
 The plugin attaches the `role` relation to your user entity at runtime, so the schema

@@ -11,6 +11,19 @@ const SUPER = { id: 1, role: 1 } as any;
 const EDITOR = { id: 2, role: 2 } as any;
 const roles: Record<string, any> = {
 	'1': { id: 1, role: 'super', resources: {}, pages: {} },
+	'3': {
+		id: 3,
+		role: 'viewer',
+		resources: {
+			staff: {
+				access: true,
+				read: true,
+				fields: { name: 'readonly' },
+				columns: { name: 'readonly', team: 'readonly', 'team.name': 'readonly' },
+			},
+		},
+		pages: {},
+	},
 	'2': {
 		id: 2,
 		role: 'editor',
@@ -22,14 +35,14 @@ const roles: Record<string, any> = {
 	},
 };
 
-function fakePanel() {
+function fakePanel(resources: Map<string, any> = new Map()) {
 	const hooks: Record<string, any> = {};
 	const routes: any[][] = [];
 	const em = { findOne: async (_entity: unknown, id: unknown) => roles[String(id)] ?? null };
 	const panel: any = new Proxy(
 		{
 			getDriverKind: () => 'sql',
-			getResources: () => new Map(),
+			getResources: () => resources,
 			getEm: () => em,
 			getBasePath: () => '/kratosjs/api',
 			route: (...args: any[]) => routes.push(args),
@@ -186,5 +199,35 @@ describe('only super admins assign roles', () => {
 		expect(
 			hooks.some(([rc, h]) => rc === UserResource && h.beforeUpdate && h.beforeCreate && h.beforeDelete),
 		).toBe(true);
+	});
+});
+
+describe('record values follow column permissions', () => {
+	// `salary` and `team.budget` are table columns only (not form fields), hidden for role 3
+	const StaffResource = {
+		getSlug: () => 'staff',
+		form: () => ({ toJSON: () => ({ components: [{ type: 'text', name: 'name' }] }) }),
+		table: () => ({
+			toJSON: () => ({
+				columns: [{ name: 'name' }, { name: 'salary' }, { name: 'team.name' }, { name: 'team.budget' }],
+				populate: ['team'],
+			}),
+		}),
+	};
+	const row = () => ({ id: 7, name: 'Ada', salary: 90000, team: { id: 3, name: 'Core', budget: 1e6 }, computed: 'x' });
+
+	it('removes hidden table-only and dotted columns from lists and single records', async () => {
+		const local = fakePanel(new Map([['staff', { resourceClass: StaffResource }]]));
+		await new PermissionsPlugin({ superAdminRoleIds: [1] }).register(local.panel);
+		const filter = local.hooks.registerDataFilterHook;
+		const viewer = { id: 5, role: 3 } as any;
+
+		for (const operation of ['list', 'findById']) {
+			const [record] = await filter([row()], 'staff', operation, viewer);
+			expect(record).toEqual({ id: 7, name: 'Ada', team: { id: 3, name: 'Core' }, computed: 'x' });
+		}
+
+		const [all] = await filter([row()], 'staff', 'list', SUPER);
+		expect(all.salary).toBe(90000);
 	});
 });

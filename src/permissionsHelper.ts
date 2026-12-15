@@ -681,72 +681,88 @@ export async function filterPageBlocks(blocks: any[], user: AuthUser | undefined
 	return filterPageBlocksInternal(blocks, permissions, user.role, pageSlug);
 }
 
+/** The names a resource's records are filtered by: form fields and table columns. */
+interface ResourceFieldNames {
+	/** Form fields (inside tabs and nested components too). */
+	fields: Set<string>;
+	/** Table columns, extra fields and populate paths. Dotted names reach into relations. */
+	columns: Set<string>;
+}
+
+/** Names per resource class: forms and tables are built once, not on every request. */
+const fieldNamesCache = new WeakMap<object, ResourceFieldNames>();
+
 /**
- * Get form schema field names for a resource (includes fields inside tabs and nested components)
+ * The form field and table column names of a resource. Only these are filtered: values a
+ * hook or the ORM adds under other names pass.
  */
-function getFormSchemaFieldNames(panel: Panel | null, resourceSlug: string): Set<string> {
-	if (!panel) {
-		return new Set();
-	}
+function getResourceFieldNames(panel: Panel | null, resourceSlug: string): ResourceFieldNames {
+	const empty = { fields: new Set<string>(), columns: new Set<string>() };
+	const registered = panel?.getResources().get(resourceSlug);
+	if (!registered) return empty;
+	const ResourceClass = registered.resourceClass;
+	const cached = fieldNamesCache.get(ResourceClass);
+	if (cached) return cached;
 
 	try {
-		const resources = panel.getResources();
-		const registered = resources.get(resourceSlug);
-		if (!registered) {
-			return new Set();
-		}
-
-		const ResourceClass = registered.resourceClass;
 		const formBuilderOrSchema = ResourceClass.form();
 		const formSchema = (formBuilderOrSchema as any).toJSON
 			? (formBuilderOrSchema as any).toJSON()
 			: formBuilderOrSchema;
-
-		const fieldNames = new Set<string>();
+		const fields = new Set<string>();
 		const formComponents = formSchema?.components as any[] | undefined;
-		if (formComponents && Array.isArray(formComponents)) {
+		if (Array.isArray(formComponents)) {
 			for (const component of formComponents) {
 				traverseComponent(component, comp => {
-					if (comp.name) {
-						fieldNames.add(comp.name);
-					}
+					if (comp.name) fields.add(comp.name);
 				});
 			}
 		}
-		// Include table extraFields and populate paths so their column permissions are applied when filtering records
+
 		const tableSchema = ResourceClass.table().toJSON?.() ?? ResourceClass.table();
 		const table = tableSchema as any;
-		if (Array.isArray(table?.extraFields)) {
-			for (const name of table.extraFields) {
-				if (typeof name === 'string' && name) {
-					fieldNames.add(name);
-				}
-			}
-		}
-		if (Array.isArray(table?.populate)) {
-			for (const item of table.populate) {
-				const path = item?.path ?? item;
-				if (typeof path === 'string' && path) {
-					fieldNames.add(path);
-				}
-			}
-		}
-		return fieldNames;
-	} catch (error) {
-		console.error(`[PermissionsPlugin] Error getting form schema for ${resourceSlug}:`, error);
-	}
+		const columns = new Set<string>();
+		const add = (name: unknown) => {
+			if (typeof name === 'string' && name) columns.add(name);
+		};
+		if (Array.isArray(table?.columns)) for (const column of table.columns) add(column?.name);
+		if (Array.isArray(table?.extraFields)) for (const name of table.extraFields) add(name);
+		if (Array.isArray(table?.populate)) for (const item of table.populate) add(item?.path ?? item);
 
-	return new Set();
+		const names = { fields, columns };
+		fieldNamesCache.set(ResourceClass, names);
+		return names;
+	} catch (error) {
+		console.error(`[PermissionsPlugin] Error reading the form and table of ${resourceSlug}:`, error);
+		return empty;
+	}
+}
+
+/** A copy of `record` without the value at a dotted path (`author.email`), arrays included. */
+function withoutPath(record: any, path: string[]): any {
+	if (!record || typeof record !== 'object') return record;
+	if (Array.isArray(record)) return record.map(item => withoutPath(item, path));
+	const [head, ...rest] = path;
+	if (!(head in record)) return record;
+	const copy = { ...record };
+	if (rest.length === 0) delete copy[head];
+	else copy[head] = withoutPath(record[head], rest);
+	return copy;
 }
 
 /**
- * Filter a single record by removing hidden fields based on permissions
+ * Filter a single record by removing hidden fields based on permissions.
+ *
+ * Lists follow the column permissions (a form-only field follows its field permission);
+ * a single record follows the field permissions (a table-only column follows its column
+ * permission). A hidden dotted column (`author.email`) removes that value from the
+ * populated relation.
  */
 function filterRecordFields(
 	record: any,
 	resourceSlug: string,
 	operation: 'create' | 'read' | 'update' | 'delete' | 'list' | 'findById',
-	fieldNames: Set<string>,
+	names: ResourceFieldNames,
 	permissions: {
 		resources: Record<string, ResourcePermission>;
 		pages: Record<string, PagePermission>;
@@ -757,44 +773,48 @@ function filterRecordFields(
 		return record;
 	}
 
-	const filteredRecord: any = {};
+	const fieldHidden = (name: string) => hasFieldAccess(permissions, userRole, resourceSlug, name) === 'hidden';
+	const columnHidden = (name: string) => hasColumnAccess(permissions, userRole, resourceSlug, name) === 'hidden';
+	const isList = operation === 'list';
+
+	let filteredRecord: any = {};
 
 	// Always include system fields (_id, createdAt, updatedAt, etc.)
 	const systemFields = ['_id', 'id', 'createdAt', 'updatedAt', '__v'];
 
-	// Process each field in the record
 	for (const [key, value] of Object.entries(record)) {
-		// Always include system fields
 		if (systemFields.includes(key)) {
 			filteredRecord[key] = value;
 			continue;
 		}
 
-		// Only filter fields that are defined in the form schema
-		// This prevents filtering out fields that might be added by hooks or other sources
-		if (!fieldNames.has(key)) {
-			// Field not in schema - include it (might be a computed field or added by hooks)
+		const inForm = names.fields.has(key);
+		const inTable = names.columns.has(key);
+		// Not in the form or the table: a computed value or one a hook added
+		if (!inForm && !inTable) {
 			filteredRecord[key] = value;
 			continue;
 		}
 
-		if (operation === 'list') {
-			const permission = hasColumnAccess(permissions, userRole, resourceSlug, key);
-			if (permission === 'hidden') {
-				// Field is hidden - skip it
-				continue;
-			}
-		} else {
-			// Check field permission
-			const permission = hasFieldAccess(permissions, userRole, resourceSlug, key);
-			if (permission === 'hidden') {
-				// Field is hidden - skip it
-				continue;
-			}
-		}
+		const hidden = isList
+			? inTable
+				? columnHidden(key)
+				: fieldHidden(key)
+			: inForm
+				? fieldHidden(key)
+				: columnHidden(key);
+		if (hidden) continue;
 
-		// Field is visible (readonly or editable) - include it
 		filteredRecord[key] = value;
+	}
+
+	// Dotted columns read into populated relations
+	for (const name of names.columns) {
+		if (!name.includes('.')) continue;
+		const path = name.split('.');
+		if (systemFields.includes(path[path.length - 1])) continue;
+		if (!(path[0] in filteredRecord)) continue;
+		if (columnHidden(name)) filteredRecord = withoutPath(filteredRecord, path);
 	}
 
 	return filteredRecord;
@@ -849,13 +869,12 @@ export async function filterRecords(
 		return [];
 	}
 
-	// Get form schema field names to know which fields to filter
-	// This ensures we only filter fields that are defined in the form schema
-	const formSchemaFieldNames = getFormSchemaFieldNames(panel || null, resourceSlug);
+	// The form fields and table columns: only these are filtered
+	const names = getResourceFieldNames(panel || null, resourceSlug);
 
 	// Filter each record by removing hidden fields (using pre-fetched permissions)
 	const filteredRecords = records.map(record => {
-		return filterRecordFields(record, resourceSlug, operation, formSchemaFieldNames, permissions, user.role!);
+		return filterRecordFields(record, resourceSlug, operation, names, permissions, user.role!);
 	});
 
 	return filteredRecords;
