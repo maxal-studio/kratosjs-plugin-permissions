@@ -142,9 +142,9 @@ if (admin && !(admin as any).role) {
 }
 ```
 
-> **SQL note:** the plugin's bundled migration is written for MySQL and MariaDB. On
-> PostgreSQL or SQLite, start the panel with `{ migrate: false, updateSchema: true }` so the
-> schema generator creates the `admin_permissions` table and the user `role` foreign key.
+> **SQL note:** the plugin's migration creates the `admin_permissions` table on MySQL,
+> MariaDB, PostgreSQL or SQLite. The user's `role_id` column and foreign key are not in a
+> migration: add them in your app's migrations (or let `updateSchema` create them).
 
 ## Fields and columns
 

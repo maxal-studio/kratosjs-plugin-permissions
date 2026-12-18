@@ -35,8 +35,8 @@
   "author": "MaxAl",
   "license": "ISC",
   "peerDependencies": {
-    "@maxal_studio/kratosjs-react": "^4.0.0",
     "@maxal_studio/kratosjs": "^4.0.0",
+    "@maxal_studio/kratosjs-react": "^4.0.0",
     "@mikro-orm/core": "^7.0.0",
     "@mikro-orm/migrations": "^7.0.0",
     "react": "^19.0.0",
@@ -48,7 +48,10 @@
     }
   },
   "devDependencies": {
-    "@mikro-orm/migrations": "^7.0.0",
+    "@mikro-orm/migrations": "^7.2.14",
+    "@mikro-orm/mysql": "^7.2.14",
+    "@mikro-orm/postgresql": "^7.2.14",
+    "@mikro-orm/sqlite": "^7.2.14",
     "@types/react": "^19.2.5",
     "typescript": "^5.9.3",
     "vitest": "^4.1.10"

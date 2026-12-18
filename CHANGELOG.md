@@ -10,7 +10,6 @@ For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x
 - Any create that sets a user's `role` is refused with `403` unless the request's user is a super admin, and a create with no request user counts as not a super admin. This covers seeders and scripts that create users through the resource pipeline (`panel.createResourceInstance(...)`), custom actions and relation creates run by staff who aren't super admins, and user forms whose `role` select has a default value (a non-super-admin creating a user gets `403` unless the field is cleared). Seed users and their roles with the EntityManager directly (`em.create(User, { ..., role })`, as in the README), which doesn't run resource hooks; give user forms no default role.
 - Upgrade `@maxal_studio/kratosjs` and `@maxal_studio/kratosjs-react` to `^4.0.0` together with this plugin.
 - Only super admins can now manage roles (see Security). Make sure the staff who manage roles have a super-admin role (slug `admin`, or an id in `superAdminRoleIds` / `markSuperAdminRole()`).
-- On PostgreSQL or SQLite, start the panel with `{ migrate: false, updateSchema: true }`: the bundled migration is written for MySQL and MariaDB (the README used to say PostgreSQL was supported).
 
 ### Security
 
@@ -21,6 +20,9 @@ For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x
 - Only a super admin can edit or delete a super admin user. Before, a role allowed to edit users could change a super admin's password or email and sign in as them.
 
 ### Fixed
+
+- The migrations run on PostgreSQL and SQLite as well as MySQL and MariaDB (they used MySQL-only
+  SQL; `{ migrate: false, updateSchema: true }` is no longer needed there). Tested on all three.
 
 - Updating a role no longer prints the submitted data to the console.
 - The `/permissions/*` API sent the raw database error message on a 500 (`ER_ACCESS_DENIED …`).
