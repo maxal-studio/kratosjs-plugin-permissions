@@ -4,6 +4,10 @@
 
 For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x`.
 
+### License
+
+- MIT (was ISC), with a `LICENSE` file in the package.
+
 ### Action needed
 
 - Check roles that hide table columns. Table-only columns (computed or `getStateUsing` columns that are not form fields) the role can't see, or that are missing from the role's saved `columns`, are now removed from `/list` answers and from exports, and from single records (view, edit). A column missing from a role's permissions is hidden: grant each column the role needs.

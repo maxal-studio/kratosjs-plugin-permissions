@@ -202,3 +202,7 @@ DROP TABLE IF EXISTS `admin_permissions`;
 After the foreign key is removed, the panel starts cleanly with the plugin disabled. If
 you already hit the error, running the SQL above resolves it — the failing schema step no
 longer has an orphaned index to drop.
+
+## License
+
+[MIT](./LICENSE)
