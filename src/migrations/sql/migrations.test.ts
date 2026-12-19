@@ -25,6 +25,33 @@ const databases = [
 ];
 
 describe.each(databases)('migrations on $name', ({ options }) => {
+	// A rerun after a failed run (MySQL keeps the table), or a table an earlier updateSchema
+	// made: the migration finishes instead of failing on the table that is there.
+	it('runs when the table is already there', async () => {
+		const Entity = createAdminPermissionsEntity('sql');
+		const orm = await MikroORM.init({
+			...(options as any),
+			entities: [Entity],
+			extensions: [Migrator],
+			allowGlobalContext: true,
+			migrations: {
+				tableName: 'plugin_migrations_test',
+				snapshot: false,
+				migrationsList: migrations.map(MigrationClass => ({ name: MigrationClass.name, class: MigrationClass })),
+			},
+		});
+		try {
+			await orm.migrator.up();
+			// Forget the run, keep the table
+			await orm.em.getConnection().execute('delete from plugin_migrations_test');
+			await orm.migrator.up();
+			expect(await orm.migrator.getPending()).toHaveLength(0);
+		} finally {
+			await orm.schema.drop({ dropMigrationsTable: true }).catch(() => undefined);
+			await orm.close(true);
+		}
+	});
+
 	it('create a table the entity can use, and drop it again', async () => {
 		const Entity = createAdminPermissionsEntity('sql');
 		const orm = await MikroORM.init({

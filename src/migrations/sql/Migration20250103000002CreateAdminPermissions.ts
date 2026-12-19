@@ -1,5 +1,5 @@
 import { Migration } from '@mikro-orm/migrations';
-import { sqlDialect } from './dialect';
+import { sqlDialect } from '@maxal_studio/kratosjs';
 
 /**
  * Permissions plugin migration — creates the admin role permissions table

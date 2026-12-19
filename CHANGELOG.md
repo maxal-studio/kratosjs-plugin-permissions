@@ -27,6 +27,8 @@ For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x
 
 - The migrations run on PostgreSQL and SQLite as well as MySQL and MariaDB (they used MySQL-only
   SQL; `{ migrate: false, updateSchema: true }` is no longer needed there). Tested on all three.
+- The migration uses core's `sqlDialect()` (the plugin's own `dialect.ts` is gone) and is
+  tested to run again when the table is already there.
 
 - Updating a role no longer prints the submitted data to the console.
 - The `/permissions/*` API sent the raw database error message on a 500 (`ER_ACCESS_DENIED …`).
