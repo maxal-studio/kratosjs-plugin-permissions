@@ -1,6 +1,20 @@
-import { BadRequestError, sendError, type KratosRequest, type KratosReply } from "@maxal_studio/kratosjs";
+import {
+  BadRequestError,
+  NotFoundError,
+  sendError,
+  t,
+  type KratosRequest,
+  type KratosReply,
+} from "@maxal_studio/kratosjs";
 import { IAdminPermissions } from "./entities/AdminPermissions";
 import { getPermissionsEntity } from "./db";
+import { isSuperAdminRole, ROLE_RESOURCE_SLUG } from "./permissionsHelper";
+import { EDITOR_PERMISSIONS } from "./adminPermissionsHooks";
+
+/** The editor page's URL for a role (the role encoded). */
+export function editorUrl(role: string): string {
+  return `/page/permissions?role=${encodeURIComponent(role)}`;
+}
 
 function denormalizePermissions(permissions: any): any {
   if (!permissions || typeof permissions !== "object") {
@@ -141,57 +155,68 @@ function normalizePermissions(permissions: any): any {
   return normalized;
 }
 
+/**
+ * `POST /permissions/save?role=<slug>` (super admins): save a role's permissions through the
+ * `admin-roles` resource's update, so its hooks run (an app's audit, step-up, ending the
+ * role's sessions; the plugin's own slug rules). Refuses a body role other than the query's
+ * (400 `role_mismatch`), an unknown role (404 `role_not_found`: roles are created on the
+ * roles resource, not here) and a super admin role (400 `super_admin_role`: it has every
+ * permission). Without `?role=` it answers a redirect to the editor for the body's role.
+ */
 export async function savePermissions(
   req: KratosRequest,
   res: KratosReply,
 ): Promise<void> {
   try {
-    const em = req.panel!.getEm();
-    const { role, resources, pages } = req.body;
+    const panel = req.panel!;
+    const em = panel.getEm();
+    const { role, resources, pages } = req.body ?? {};
     const roleFromQuery = req.query.role as string | undefined;
 
-    if (!role) {
-      sendError(res, new BadRequestError("Role is required", { code: "role_required" }), req);
+    if (!role || typeof role !== "string") {
+      sendError(res, new BadRequestError(t("permissions:errors.role_required"), { code: "role_required" }), req);
       return;
     }
 
-    if (role && !roleFromQuery) {
-      res.redirectTo(`/page/permissions?role=${role}`, {
+    if (!roleFromQuery) {
+      res.redirectTo(editorUrl(role), {
         message: "Role selected successfully",
       });
       return;
     }
 
-    const normalizedPermissions = normalizePermissions({ resources, pages });
-    const AdminPermissions = getPermissionsEntity();
-    let record = await em.findOne<IAdminPermissions>(AdminPermissions, {
-      role,
-    } as any);
-
-    if (record) {
-      em.assign(record, {
-        resources: normalizedPermissions.resources || {},
-        pages: normalizedPermissions.pages || {},
-      });
-    } else {
-      record = em.create<IAdminPermissions>(AdminPermissions, {
-        role,
-        name: role,
-        description: `Permissions for ${role}`,
-        resources: normalizedPermissions.resources || {},
-        pages: normalizedPermissions.pages || {},
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as any);
+    if (role !== roleFromQuery) {
+      sendError(res, new BadRequestError(t("permissions:errors.role_mismatch"), { code: "role_mismatch" }), req);
+      return;
     }
 
-    await em.flush();
+    const AdminPermissions = getPermissionsEntity();
+    const record = await em.findOne<IAdminPermissions>(AdminPermissions, { role } as any);
+    if (!record) {
+      sendError(res, new NotFoundError(t("permissions:errors.role_not_found"), { code: "role_not_found" }), req);
+      return;
+    }
+    if (isSuperAdminRole(record)) {
+      sendError(res, new BadRequestError(t("permissions:errors.super_admin_role_full"), { code: "super_admin_role" }), req);
+      return;
+    }
+
+    const normalizedPermissions = normalizePermissions({ resources, pages });
+    const registered = panel.getResources().get(ROLE_RESOURCE_SLUG);
+    if (!registered) throw new Error(`[PermissionsPlugin] The ${ROLE_RESOURCE_SLUG} resource is not registered`);
+    const result = await panel.createResourceInstance(registered).update(record.id, {
+      [EDITOR_PERMISSIONS]: {
+        resources: normalizedPermissions.resources || {},
+        pages: normalizedPermissions.pages || {},
+      },
+    });
+    const saved: any = result.data ?? record;
 
     res.json(
       denormalizePermissions({
-        role: record.role,
-        resources: record.resources || {},
-        pages: record.pages || {},
+        role: saved.role,
+        resources: saved.resources || {},
+        pages: saved.pages || {},
       }),
     );
   } catch (error: any) {
@@ -213,7 +238,7 @@ export async function getAllRoles(
 
     res.json(
       permissions
-        .filter((p: IAdminPermissions) => p.role !== "admin")
+        .filter((p: IAdminPermissions) => !isSuperAdminRole(p))
         .map((p: IAdminPermissions) => ({
           role: p.role,
           name: p.name || p.role,

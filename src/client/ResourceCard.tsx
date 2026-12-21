@@ -11,6 +11,7 @@ import {
 	resetResourceAccess,
 	setAllColumnLevels,
 	setAllFieldLevels,
+	setFieldLevel,
 } from './permissionUtils';
 import {
 	CheckboxPermissionGroup,
@@ -125,6 +126,7 @@ export function ResourceCard({
 						{perm.read && <span>R</span>}
 						{perm.update && <span>U</span>}
 						{perm.delete && <span>D</span>}
+						{perm.export && <span>E</span>}
 					</span>
 				)}
 			</button>
@@ -214,6 +216,20 @@ export function ResourceCard({
 								})
 							}
 						/>
+						{resourceInfo.exportable && (
+							<PermissionToggle
+								label={t('permissions:crud.export')}
+								inline
+								checked={perm.export === true}
+								disabled={disabled || !perm.access}
+								onChange={v =>
+									updatePerm(p => {
+										p.export = v;
+										if (v) p.read = true;
+									})
+								}
+							/>
+						)}
 					</div>
 
 					{/* Sub-panels */}
@@ -233,10 +249,15 @@ export function ResourceCard({
 									}))}
 									getValue={key => getFieldLevel(perm, key)}
 									onChange={(key, level) =>
-										updatePerm(p => {
-											if (!p.fields) p.fields = {};
-											p.fields[key] = level;
-										})
+										updatePerm(p =>
+											setFieldLevel(
+												p,
+												'fields',
+												resourceInfo.fields.map(f => f.name),
+												key,
+												level,
+											),
+										)
 									}
 									onBulkApply={level =>
 										updatePerm(p =>
@@ -256,10 +277,15 @@ export function ResourceCard({
 									rows={columnRows}
 									getValue={key => getColumnLevel(perm, key)}
 									onChange={(key, level) =>
-										updatePerm(p => {
-											if (!p.columns) p.columns = {};
-											p.columns[key] = level;
-										})
+										updatePerm(p =>
+											setFieldLevel(
+												p,
+												'columns',
+												columnRows.map(r => r.key),
+												key,
+												level,
+											),
+										)
 									}
 									onBulkApply={level =>
 										updatePerm(p =>

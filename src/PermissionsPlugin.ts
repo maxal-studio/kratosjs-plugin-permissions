@@ -1,3 +1,4 @@
+import * as kratos from "@maxal_studio/kratosjs";
 import {
   Plugin,
   Panel,
@@ -5,12 +6,16 @@ import {
   PanelMetadata,
   KratosRequest,
   KratosReply,
+  KratosMiddleware,
   adminRoute,
   t,
   ForbiddenError,
   getLogger,
+  getRequestContext,
   sendError,
   primaryKeyWhere,
+  type DataFilterDetails,
+  type DataOperation,
   type HookContext,
 } from "@maxal_studio/kratosjs";
 import { PermissionsPage } from "./PermissionsPage";
@@ -23,6 +28,7 @@ import {
   filterRecords,
   canRunAction,
   isSuperAdmin,
+  grantedWidgets,
   setSuperAdminRoleIds,
   addSuperAdminRoleId,
   ROLE_RESOURCE_SLUG,
@@ -41,6 +47,7 @@ import {
 import type { EntitySchema } from "@mikro-orm/core";
 import { Migration20250103000002CreateAdminPermissions } from "./migrations/sql/Migration20250103000002CreateAdminPermissions";
 import { AdminPermissionsResource } from "./AdminPermissionsResource";
+import { configureRoleHooks } from "./adminPermissionsHooks";
 // Translations
 import en from "./lang/en";
 import sq from "./lang/sq";
@@ -144,6 +151,86 @@ export interface PermissionsPluginOptions {
    * Name of the user entity the `role` relation is attached to. Defaults to `User`.
    */
   userEntityName?: string;
+  /**
+   * Roles are fixed (an app whose code maps role slugs to powers): on `admin-roles` nobody,
+   * super admins included, may create, delete or rename a role (403 `roles_fixed`).
+   * Descriptions and permissions can still be edited. Default false.
+   */
+  fixedRoles?: boolean;
+  /**
+   * Saving permissions in the editor needs a fresh confirmation of the super admin's sign-in
+   * (core's `requireFreshAuth`, e.g. `{ within: '5m', methods: ['totp'] }`). `start()` fails
+   * when the installed core has no `requireFreshAuth`.
+   */
+  // TODO(G2): use core's requireFreshAuth signature once it is on main, and consider
+  // making it the default (the plan lists "permissions save" in core's fresh-auth list).
+  requireFreshAuth?: boolean | { within?: string; methods?: string[] };
+}
+
+/** Users already warned about (no role): a line per user, not per request. */
+const warnedWithoutRole = new Set<string>();
+
+/**
+ * Warn once per user that a signed-in user has no role (so every permission is denied):
+ * the denial was silent before (Gamnoid #29).
+ */
+function warnWithoutRole(user: AuthUser): void {
+  const id = String(user.id);
+  if (warnedWithoutRole.has(id) || warnedWithoutRole.size >= 1000) return;
+  warnedWithoutRole.add(id);
+  getLogger().warn(
+    `[PermissionsPlugin] Signed-in user ${id} has no role: every resource and page is denied. ` +
+      `Give the user a role, or return \`role\` from your user source's serializeUser/extendUser.`,
+  );
+}
+
+/** Whether the user has a role; warns (once) about a signed-in user without one. */
+function hasRole(user: AuthUser | undefined): user is AuthUser & { role: string } {
+  if (!user) return false;
+  if (user.role === null || user.role === undefined || user.role === "") {
+    warnWithoutRole(user);
+    return false;
+  }
+  return true;
+}
+
+/** Marks a user source whose serializer the plugin already wrapped. */
+const ROLE_ADDED = Symbol.for("kratosjs.permissions.roleAdded");
+
+/** The entity's class name (an `EntitySchema` or a decorated class). */
+function entityName(entity: any): string | undefined {
+  return entity?.meta?.className ?? entity?.name;
+}
+
+/**
+ * The widgets endpoint (`POST /:slug/widgets`) answers 403 `widget_denied` instead of an
+ * empty `{ widgets: {} }` when the role may see none of the resource's widgets, or when a
+ * widget asked for by name (`names`) is one the role may not see (Gamnoid #41).
+ */
+async function refuseDeniedWidgets(
+  widgets: any[] | undefined,
+  resourceSlug: string,
+  user: AuthUser,
+): Promise<void> {
+  const request = getRequestContext()?.request as KratosRequest | undefined;
+  if (
+    !request ||
+    String(request.method).toUpperCase() !== "POST" ||
+    request.params?.resource !== resourceSlug ||
+    !/\/widgets\/?$/.test(request.path ?? "")
+  ) {
+    return;
+  }
+  const names = (widgets ?? []).map((widget: any) => widget?.name).filter((name: unknown): name is string => typeof name === "string");
+  if (names.length === 0) return;
+  const { granted, denied } = grantedWidgets(await getPermissionsForRole(user.role), resourceSlug, names);
+  const asked = Array.isArray(request.body?.names)
+    ? (request.body.names as unknown[]).filter((name): name is string => typeof name === "string")
+    : undefined;
+  const refused = asked ? asked.filter((name) => denied.includes(name)) : granted.length === 0 ? denied : [];
+  if (refused.length > 0) {
+    throw new ForbiddenError(t("permissions:widget_denied"), { code: "widget_denied", details: { widgets: refused } });
+  }
 }
 
 /**
@@ -189,6 +276,9 @@ export class PermissionsPlugin extends Plugin {
     const AdminPermissions = createAdminPermissionsEntity(driver);
     entityInstance = AdminPermissions;
 
+    // Fails before anything is registered: a configured confirmation that cannot run
+    const freshAuth = this.freshAuthMiddleware(panel);
+
     // Register translations
     panel.registerTranslations("permissions", { en, sq });
 
@@ -197,8 +287,11 @@ export class PermissionsPlugin extends Plugin {
       panel.registerMigrations([Migration20250103000002CreateAdminPermissions]);
     }
 
-    // Attach the `role` relation (User -> AdminPermissions) to the app's user entity.
-    this.patchUserEntity(panel, AdminPermissions);
+    // Attach the `role` relation (User -> AdminPermissions) to the app's user entity, and
+    // put the role id on the signed-in user
+    const userEntity = this.patchUserEntity(panel, AdminPermissions);
+    this.addRoleToUsers(panel, userEntity);
+    configureRoleHooks({ fixedRoles: this.options.fixedRoles, userEntity });
 
     panel.registerCustomField("set-all");
     panel.registerCustomField("toggle-full-access");
@@ -211,10 +304,17 @@ export class PermissionsPlugin extends Plugin {
     AdminPermissionsResource.entity = AdminPermissions;
     panel.registerResource(AdminPermissionsResource);
 
+    const denyCapabilities = {
+      canCreate: false,
+      canEdit: false,
+      canDelete: false,
+      canView: false,
+    };
+
     // Register metadata filter hook
     panel.registerMetadataFilterHook(
       async (metadata: PanelMetadata, user?: AuthUser) => {
-        if (!user || !user.role) {
+        if (!hasRole(user)) {
           // No user or role - return empty metadata (deny all)
           return {
             ...metadata,
@@ -255,7 +355,7 @@ export class PermissionsPlugin extends Plugin {
     // Register form schema filter hook
     panel.registerFormSchemaFilterHook(
       async (schema: any, resourceSlug: string, user?: AuthUser) => {
-        if (!user || !user.role) {
+        if (!hasRole(user)) {
           // No user or role - return empty schema (deny all)
           return {
             ...schema,
@@ -270,17 +370,21 @@ export class PermissionsPlugin extends Plugin {
     // Register table schema filter hook
     panel.registerTableSchemaFilterHook(
       async (schema: any, resourceSlug: string, user?: AuthUser) => {
-        if (!user || !user.role) {
+        if (!hasRole(user)) {
           // No user or role - return empty schema (deny all)
           return {
             ...schema,
             columns: [],
             actions: [],
             bulkActions: [],
+            headerActions: [],
             widgets: [],
           };
         }
 
+        if (!(await isSuperAdmin(user))) {
+          await refuseDeniedWidgets(schema?.widgets, resourceSlug, user);
+        }
         return await filterTableSchema(schema, user, resourceSlug);
       },
     );
@@ -288,7 +392,7 @@ export class PermissionsPlugin extends Plugin {
     // Register page blocks filter hook
     panel.registerPageBlocksFilterHook(
       async (blocks: any[], pageSlug: string, user?: AuthUser) => {
-        if (!user || !user.role) {
+        if (!hasRole(user)) {
           // No user or role - return empty blocks (deny all)
           return [];
         }
@@ -300,7 +404,7 @@ export class PermissionsPlugin extends Plugin {
     // Register page access check hook
     panel.registerPageAccessCheckHook(
       async (pageSlug: string, user?: AuthUser) => {
-        if (!user || !user.role) {
+        if (!hasRole(user)) {
           return false;
         }
 
@@ -308,21 +412,16 @@ export class PermissionsPlugin extends Plugin {
       },
     );
 
-    // Register data filter hook
+    // Register data filter hook ('action' records with the action's name, 'export' rows)
     panel.registerDataFilterHook(
       async (
         records: any[],
         resourceSlug: string,
-        operation:
-          | "create"
-          | "read"
-          | "update"
-          | "delete"
-          | "list"
-          | "findById",
+        operation: DataOperation,
         user?: AuthUser,
+        details?: DataFilterDetails,
       ) => {
-        if (!user || !user.role) {
+        if (!hasRole(user)) {
           // No user or role - return empty array (deny all)
           return [];
         }
@@ -334,6 +433,7 @@ export class PermissionsPlugin extends Plugin {
           operation,
           user,
           panel,
+          details,
         );
       },
     );
@@ -350,29 +450,23 @@ export class PermissionsPlugin extends Plugin {
         resourceSlug: string,
         user?: AuthUser,
       ) => {
-        if (!user || !user.role) {
+        if (!hasRole(user)) {
           // No user or role - deny all capabilities
-          return {
-            canCreate: false,
-            canEdit: false,
-            canDelete: false,
-            canView: false,
-          };
+          return denyCapabilities;
         }
 
-        // Super admins keep all capabilities (respect resource-level flags)
+        // Super admins keep all capabilities (respect resource-level flags); fixed roles
+        // are neither created nor deleted, by anyone
         if (await isSuperAdmin(user)) {
+          if (resourceSlug === ROLE_RESOURCE_SLUG && this.options.fixedRoles) {
+            return { ...capabilities, canCreate: false, canDelete: false };
+          }
           return capabilities;
         }
 
         // Roles are managed by super admins only (see ROLE_RESOURCE_SLUG)
         if (resourceSlug === ROLE_RESOURCE_SLUG) {
-          return {
-            canCreate: false,
-            canEdit: false,
-            canDelete: false,
-            canView: false,
-          };
+          return denyCapabilities;
         }
 
         // Check permissions for this role
@@ -381,12 +475,7 @@ export class PermissionsPlugin extends Plugin {
 
         // If no permissions exist or resource access is denied, deny all capabilities
         if (!resourcePermission || !resourcePermission.access) {
-          return {
-            canCreate: false,
-            canEdit: false,
-            canDelete: false,
-            canView: false,
-          };
+          return denyCapabilities;
         }
 
         // Override capabilities based on permissions (but respect resource-level flags)
@@ -404,8 +493,10 @@ export class PermissionsPlugin extends Plugin {
 
     // Register action access check hook to authorize custom/bulk/header action and export execution.
     // Per-action permission (same map the table-schema filter uses to hide buttons): hiding is not enough.
+    // Exports (and actions that export) follow the resource's `export` grant.
     panel.registerActionAccessCheckHook(
       async (actionName: string, resourceSlug: string, user?: AuthUser) => {
+        if (!hasRole(user)) return false;
         return canRunAction(user, resourceSlug, actionName);
       },
     );
@@ -432,6 +523,7 @@ export class PermissionsPlugin extends Plugin {
       "/permissions/save",
       adminRoute(panel),
       superAdminOnly,
+      ...freshAuth,
       async (req: KratosRequest, res: KratosReply) => {
         // Attach panel to request for controller
         req.panel = panel;
@@ -464,30 +556,98 @@ export class PermissionsPlugin extends Plugin {
   }
 
   /**
+   * The save route's fresh-auth step (`requireFreshAuth`), or none. Throws when it is asked
+   * for and the installed core has no fresh auth: a confirmation the app configured must
+   * not be skipped silently.
+   */
+  private freshAuthMiddleware(panel: Panel): KratosMiddleware[] {
+    const option = this.options.requireFreshAuth;
+    if (!option) return [];
+    const requireFreshAuth = (kratos as any).requireFreshAuth;
+    if (typeof requireFreshAuth !== "function") {
+      throw new Error(
+        "[PermissionsPlugin] requireFreshAuth needs @maxal_studio/kratosjs with fresh auth (requireFreshAuth); " +
+          "upgrade it, or leave the option out.",
+      );
+    }
+    // TODO(G2): check this call against core's requireFreshAuth once G2 is merged
+    return [requireFreshAuth(panel, option === true ? {} : option)];
+  }
+
+  /**
+   * Put the role id on the signed-in user (Gamnoid #29): the serializer of every auth user
+   * source that loads the user entity is wrapped to add `role` (the relation's id) when the
+   * app's `serializeUser`/`extendUser` did not set one. Other sources are left alone: their
+   * users need `role` from the app.
+   */
+  private addRoleToUsers(panel: Panel, userEntity: any): void {
+    let auth: any;
+    try {
+      auth = panel.auth();
+    } catch {
+      getLogger().warn(
+        "[PermissionsPlugin] The panel has no auth: no user has a role, so every resource and page is denied.",
+      );
+      return;
+    }
+    if (!auth) return;
+    const names = new Set<string>();
+    for (const guard of auth.getGuardNames?.() ?? []) {
+      const users = auth.getGuard(guard)?.users;
+      if (users) names.add(users);
+    }
+    const userEntityName = this.options.userEntityName ?? "User";
+    for (const name of names) {
+      const source = auth.getUserSource(name);
+      if (!source || source[ROLE_ADDED]) continue;
+      const holdsUsers =
+        !source.foundIsSerialized &&
+        source.entity !== undefined &&
+        (source.entity === userEntity || entityName(source.entity) === userEntityName);
+      if (!holdsUsers) {
+        getLogger().warn(
+          `[PermissionsPlugin] The user source "${name}" does not load the ${userEntityName} entity: ` +
+            `return \`role\` (the role id) from its users yourself, or they are denied everything.`,
+        );
+        continue;
+      }
+      const serialize = source.serialize.bind(source);
+      source.serialize = async (raw: any) => {
+        const user = await serialize(raw);
+        if (user && user.role !== null && user.role !== undefined && user.role !== "") return user;
+        const roleId = roleIdOf(raw?.role);
+        return roleId === null ? user : { ...user, role: roleId };
+      };
+      source[ROLE_ADDED] = true;
+    }
+  }
+
+  /**
    * Attach a nullable `role` ManyToOne relation (User -> AdminPermissions) to the
    * app's user entity, so users reference a role by id. Runs during register(),
    * before the ORM is initialized, by locating the user entity on the registered
-   * resources. No-op (with a warning) if the user entity cannot be found.
+   * resources, else on the auth user sources (`entityUsers({ entity })`). No-op (with a
+   * warning) if the user entity cannot be found. Returns the user entity.
    */
   private patchUserEntity(
     panel: Panel,
     adminPermissions: EntitySchema<IAdminPermissions>,
-  ): void {
+  ): any | undefined {
     const userEntityName = this.options.userEntityName ?? "User";
 
-    const userEntity = this.guardUserResources(panel);
+    const userEntity = this.guardUserResources(panel) ?? this.userEntityFromAuth(panel, userEntityName);
 
     if (!userEntity) {
       getLogger().warn(
         `[PermissionsPlugin] Could not find a '${userEntityName}' entity to attach the role relation. ` +
-          `Register the user's resource before the permissions plugin, or pass { userEntityName }.`,
+          `Register the user's resource (or entityUsers({ entity })) before the permissions plugin, or pass { userEntityName }.`,
       );
-      return;
+      return undefined;
     }
 
     // Avoid double-patching (e.g. multiple panels / hot reload)
     if (userEntity.__kratosRolePatched || userEntity.meta?.properties?.role) {
-      return;
+      return userEntity;
     }
 
     // Note: addProperty(name, type, options) takes the relation target via `type`
@@ -498,6 +658,22 @@ export class PermissionsPlugin extends Plugin {
       nullable: true,
     });
     userEntity.__kratosRolePatched = true;
+    return userEntity;
+  }
+
+  /** The user entity of an auth user source (`entityUsers({ entity })`), by name. */
+  private userEntityFromAuth(panel: Panel, userEntityName: string): any | undefined {
+    try {
+      const auth: any = panel.auth();
+      if (!auth) return undefined;
+      for (const guard of auth.getGuardNames?.() ?? []) {
+        const source = auth.getUserSource(auth.getGuard(guard)?.users);
+        if (source?.entity && entityName(source.entity) === userEntityName) return source.entity;
+      }
+    } catch {
+      // No auth: nothing to find
+    }
+    return undefined;
   }
 
   /**

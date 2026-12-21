@@ -12,6 +12,8 @@ import {
 	t,
 } from '@maxal_studio/kratosjs';
 import { adminPermissionsHooks } from './adminPermissionsHooks';
+import { isSuperAdminRole } from './permissionsHelper';
+import { editorUrl } from './permissionsController';
 
 export class AdminPermissionsResource extends BaseResource {
 	static slug = 'admin-roles';
@@ -83,14 +85,14 @@ export class AdminPermissionsResource extends BaseResource {
 				if (records.length === 0) {
 					return { success: false, message: t('permissions:resource.messages.no_role_selected') };
 				}
-				if (records[0].role === 'admin') {
+				if (isSuperAdminRole(records[0])) {
 					return {
 						success: true,
 						message: t('permissions:resource.messages.admin_full_access'),
 					};
 				}
 				return {
-					redirect: `/page/permissions?role=${records[0].role}`,
+					redirect: editorUrl(records[0].role),
 					success: true,
 				};
 			},

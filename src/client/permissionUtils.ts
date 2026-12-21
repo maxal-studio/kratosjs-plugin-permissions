@@ -1,4 +1,56 @@
-import type { PermissionLevel, PermissionsData, ResourcePermission, ResourceStatus, StructureResource } from './types';
+import type {
+	FieldPermissions,
+	PermissionLevel,
+	PermissionsData,
+	ResourcePermission,
+	ResourceStatus,
+	StructureResource,
+} from './types';
+
+const LEVELS: PermissionLevel[] = ['hidden', 'readonly', 'editable'];
+
+/**
+ * A field's level from a role's `fields`/`columns`, read as the server reads it
+ * (`normalizeFieldPermission`): not set → hidden; `true`/`'all'` → editable; `false`/`'none'`
+ * → hidden; a level → that level for every name; a map → the name's entry, else hidden.
+ */
+export function levelOf(permission: FieldPermissions | string | undefined | null, name: string): PermissionLevel {
+	if (permission === undefined || permission === null) return 'hidden';
+	if (typeof permission === 'boolean') return permission ? 'editable' : 'hidden';
+	if (typeof permission === 'string') {
+		if (permission === 'all' || permission === 'true') return 'editable';
+		return LEVELS.includes(permission as PermissionLevel) ? (permission as PermissionLevel) : 'hidden';
+	}
+	if (typeof permission === 'object') {
+		const level = (permission as Record<string, unknown>)[name];
+		return LEVELS.includes(level as PermissionLevel) ? (level as PermissionLevel) : 'hidden';
+	}
+	return 'hidden';
+}
+
+function isLevelMap(value: unknown): value is Record<string, PermissionLevel> {
+	return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Set one field's (or column's) level. A shorthand (`'readonly'`, `'all'`, …) is first
+ * spelled out for every name, so the others keep the level they had.
+ */
+export function setFieldLevel(
+	perm: ResourcePermission,
+	key: 'fields' | 'columns',
+	allNames: string[],
+	name: string,
+	level: PermissionLevel,
+): void {
+	const current = perm[key];
+	if (!isLevelMap(current)) {
+		const expanded: Record<string, PermissionLevel> = {};
+		for (const each of allNames) expanded[each] = levelOf(current, each);
+		perm[key] = expanded;
+	}
+	(perm[key] as Record<string, PermissionLevel>)[name] = level;
+}
 
 export function createDefaultResourcePermission(): ResourcePermission {
 	return {
@@ -7,6 +59,7 @@ export function createDefaultResourcePermission(): ResourcePermission {
 		read: false,
 		update: false,
 		delete: false,
+		export: false,
 		fields: {},
 		columns: {},
 		actions: {},
@@ -29,25 +82,27 @@ export function ensureResourcePermission(data: PermissionsData, resourceSlug: st
 }
 
 export function getFieldLevel(perm: ResourcePermission, fieldName: string): PermissionLevel {
-	return perm.fields?.[fieldName] ?? 'hidden';
+	return levelOf(perm.fields, fieldName);
 }
 
 export function getColumnLevel(perm: ResourcePermission, columnName: string): PermissionLevel {
-	return perm.columns?.[columnName] ?? 'hidden';
+	return levelOf(perm.columns, columnName);
 }
 
 export function setAllFieldLevels(perm: ResourcePermission, fieldNames: string[], level: PermissionLevel): void {
-	if (!perm.fields) perm.fields = {};
+	const fields: Record<string, PermissionLevel> = isLevelMap(perm.fields) ? perm.fields : {};
 	for (const name of fieldNames) {
-		perm.fields[name] = level;
+		fields[name] = level;
 	}
+	perm.fields = fields;
 }
 
 export function setAllColumnLevels(perm: ResourcePermission, columnNames: string[], level: PermissionLevel): void {
-	if (!perm.columns) perm.columns = {};
+	const columns: Record<string, PermissionLevel> = isLevelMap(perm.columns) ? perm.columns : {};
 	for (const name of columnNames) {
-		perm.columns[name] = level;
+		columns[name] = level;
 	}
+	perm.columns = columns;
 }
 
 export function grantFullResourceAccess(perm: ResourcePermission, resourceInfo: StructureResource): void {
@@ -56,6 +111,7 @@ export function grantFullResourceAccess(perm: ResourcePermission, resourceInfo: 
 	perm.read = true;
 	perm.update = true;
 	perm.delete = true;
+	if (resourceInfo.exportable) perm.export = true;
 
 	const fieldNames = resourceInfo.fields.map(f => f.name);
 	const columnNames = [...resourceInfo.columns.map(c => c.name), ...resourceInfo.extraFields.map(c => c.name)];
@@ -82,6 +138,7 @@ export function resetResourceAccess(perm: ResourcePermission, resourceInfo: Stru
 	perm.read = false;
 	perm.update = false;
 	perm.delete = false;
+	perm.export = false;
 
 	const fieldNames = resourceInfo.fields.map(f => f.name);
 	const columnNames = [...resourceInfo.columns.map(c => c.name), ...resourceInfo.extraFields.map(c => c.name)];

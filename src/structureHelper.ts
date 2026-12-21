@@ -1,4 +1,5 @@
 import { Panel, getLogger, traverseComponent } from '@maxal_studio/kratosjs';
+import { blockIdentifier } from './permissionsHelper';
 
 /** Serialized form component (from FormBuilder.toJSON()) */
 type SerializedComponent = Record<string, any>;
@@ -61,14 +62,20 @@ export async function getPanelStructureData(panel: Panel): Promise<{
 		}
 
 		// Extract action names from the handler map plus row, header, and bulk actions in the
-		// table schema (built-in view/edit/delete are governed by the read/create/update/delete toggles).
-		const actionNamesFromHandlers = Object.keys(actions);
+		// table schema (built-in view/edit/delete are governed by the read/create/update/delete
+		// toggles, and export actions (`exportsTo(format)`) by the export toggle).
+		const exportActions = new Set<string>();
 		const actionNamesFromTable: string[] = [];
 		for (const list of [tableSchema.actions, tableSchema.headerActions, tableSchema.bulkActions]) {
 			if (Array.isArray(list)) {
-				actionNamesFromTable.push(...list.map((action: any) => action.name).filter(Boolean));
+				for (const action of list as any[]) {
+					if (!action?.name) continue;
+					if (action.export) exportActions.add(action.name);
+					else actionNamesFromTable.push(action.name);
+				}
 			}
 		}
+		const actionNamesFromHandlers = Object.keys(actions).filter(name => !exportActions.has(name));
 		// Combine and remove duplicates
 		const actionNames = [...new Set([...actionNamesFromHandlers, ...actionNamesFromTable])];
 
@@ -121,6 +128,8 @@ export async function getPanelStructureData(panel: Panel): Promise<{
 			populatePaths,
 			columns: uniqueColumns,
 			actions: actionNames,
+			/** Whether the table has export actions (the export toggle) */
+			exportable: exportActions.size > 0,
 			widgets: widgetNames,
 			tabs: tabKeys,
 		};
@@ -153,28 +162,8 @@ export async function getPanelStructureData(panel: Panel): Promise<{
 
 			const extractBlockIdentifiers = (blocks: any[]): void => {
 				for (const block of blocks) {
-					// Use title as the primary identifier
-					// If no title, use widget.label or widget.name for widgets
-					let identifier = block.title;
-
-					// If no title, try to generate one from other properties
-					if (!identifier) {
-						if (block.type === 'widget' && block.widget) {
-							// For widgets, prefer label over name
-							identifier = block.widget.label || block.widget.name;
-						} else {
-							identifier =
-								block.form?.name || // Form name
-								block.table?.resource || // Table resource slug
-								block.id || // Explicit ID
-								block.name || // Explicit name
-								`block-${block.type}`; // Fallback: block-type
-						}
-					}
-
-					if (identifier) {
-						blockIdentifiers.push(identifier);
-					}
+					// The same key the page-block filter reads (permissionsHelper.blockIdentifier)
+					blockIdentifiers.push(blockIdentifier(block));
 
 					// Handle nested blocks in tabs
 					if (block.type === 'tabs' && block.tabs && Array.isArray(block.tabs)) {

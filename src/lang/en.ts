@@ -86,6 +86,17 @@ const en = {
 	'editor.empty.pages.desc': 'No custom pages are registered in this panel.',
 	'editor.resources_count': '{count} of {total} resources',
 	'editor.pages_count': '{count} of {total} pages',
+	'errors.role_required': 'Role is required',
+	'errors.role_mismatch': 'The role in the body is not the role in the address',
+	'errors.role_not_found': 'No such role: create it on the roles page first',
+	'errors.super_admin_role_full': 'A super admin role has every permission',
+	'errors.super_admin_role': 'A super admin role cannot be deleted',
+	'errors.role_in_use': '{count} users still have this role: give them another role first',
+	'errors.role_slug_invalid': 'The name must contain letters (the role key is made from them)',
+	'errors.role_slug_fixed': 'A role key cannot change once the role exists',
+	'errors.roles_fixed': 'Roles are fixed: they cannot be created, renamed or deleted',
+	widget_denied: 'Your role may not see this widget',
+	'crud.export': 'Export',
 };
 
 export default en;

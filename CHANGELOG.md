@@ -1,5 +1,78 @@
 # Changelog
 
+## 5.0.0
+
+For KratosJs 5 (`@maxal_studio/kratosjs` and `@maxal_studio/kratosjs-react` `^5.0.0`). For
+KratosJs 4, stay on `4.x`.
+
+### Action needed
+
+- Upgrade `@maxal_studio/kratosjs` and `@maxal_studio/kratosjs-react` to `^5.0.0` together with
+  this plugin.
+- **Exports need `export: true`.** A resource's `export` grant (with `access` and `read`) now
+  decides core's plain export and every export action (an action that `exportsTo(format)`, such
+  as the CSV plugin's `exportCsv` and `exportCsvSelected`). Naming those actions in `actions` no
+  longer grants them: give roles that export `export: true`.
+- **Row and bulk actions need only `read` and the action.** Core 5 checks an action's records as
+  the `'action'` operation (it was `'update'`): a role no longer needs `update` to run a granted
+  action. An action declared `.writes()` still needs `update`. Drop `update` from roles that only
+  had it to run actions.
+- **Widgets answer `403`.** `POST /:slug/widgets` answers `403 widget_denied` when the role may see
+  none of the table's widgets or asks by name for one it may not see (it answered an empty list).
+  Grant each widget the role's dashboard asks for.
+- **Role slugs never change.** A rename keeps the slug (it was made again from the new name, so
+  a rename could break code that checks slugs, or collide); an update that sends another slug is
+  refused (`400 role_slug_fixed`), a name with no letters is refused (`400 role_slug_invalid`).
+- **A role in use cannot be deleted** (`409 role_in_use`); move its users first. A super admin
+  role cannot be deleted (`403 super_admin_role`).
+- **The editor's save** refuses a role that does not exist (`404 role_not_found`; it created
+  one), a body role other than the query's (`400 role_mismatch`) and a super admin role
+  (`400 super_admin_role`). It now runs the `admin-roles` resource's update hooks: check your
+  hooks on `AdminPermissionsResource` for code that assumed a form submit.
+- **Page block keys.** A block without a title, label or name was keyed by its position (`"0"`,
+  `"1"`), which collided between blocks and changed when blocks moved: it is now keyed by the form
+  block's name, the table's resource (`TableBlock.forResource('orders')` → `orders`), an id or a
+  name, else `block-<type>`. Saved `pages[slug].blocks` entries under a number no longer match:
+  save the page's blocks again in the editor.
+- **Super admin by id everywhere.** Code that compared `user.role === 'admin'` (a slug) never
+  matched since roles became ids; the plugin's own checks now all go through the role record
+  (configured id, or slug `admin`). Use `isSuperAdmin(user)` in your code.
+- You can remove `extendUser: user => ({ role: user.role })` from your auth config: the plugin
+  adds the role id itself (see Added). Keep it if you use a custom user source.
+
+### Added
+
+- The signed-in user gets `role` (the role id) from the plugin, for every auth user source that
+  loads the user entity; an app's own `role` wins. A source that does not load it is reported at
+  start, and a signed-in user without a role is logged once. (Gamnoid #29)
+- `fields` and `columns` accept `'all'`/`true`, `'editable'`, `'readonly'`, `'hidden'`,
+  `'none'`/`false` for every name at once, documented with the deny-by-default rule; the editor
+  shows them as levels and keeps them when one field changes. (Gamnoid #30)
+- `export` grant per resource, with an **Export** toggle in the editor for tables that have
+  export actions; data filtering for core 5's `'action'` and `'export'` operations.
+- `fixedRoles: true`: no role can be created, deleted or renamed, super admins included.
+  (Gamnoid #37)
+- `requireFreshAuth` option for the editor's save (needs core's `requireFreshAuth`; `start()`
+  fails without it). (Gamnoid #36)
+- `entities(driver)`, `migrations` and `roleColumnMigration({ table })` for apps that run their
+  own migrations; the role column migration matches the schema MikroORM generates on PostgreSQL,
+  MySQL/MariaDB and SQLite. (Gamnoid #33)
+- `blockIdentifier(block)` and `isSuperAdminRole(record)` exports.
+
+### Fixed
+
+- The editor showed `'all'`, `'editable'` and `'readonly'` fields as hidden, and saving after
+  one change hid the others. (Gamnoid #30)
+- The editor's save wrote with the EntityManager, so resource hooks (audit, validation) did not
+  run; it created unknown roles and put the role into the redirect unencoded. (Gamnoid #36)
+- `editPermissions` and the role list compared the slug with `admin` only: a super admin role
+  configured by id showed up in the editor. (Gamnoid #37)
+- Denied widgets were answered with an empty list instead of `403`. (Gamnoid #41)
+- The `'action'` and `'export'` operations of core 5 were allowed without a grant (unknown
+  operations are now denied).
+- `TableBlock.forResource()` blocks were not found by their resource, and blocks without a title
+  shared index keys with a form's result blocks.
+
 ## 4.0.0
 
 For KratosJs 4 (`@maxal_studio/kratosjs` `^4.0.0`). For KratosJs 3, stay on `3.x`.

@@ -1,6 +1,11 @@
-import { AuthUser, Panel, getLogger } from '@maxal_studio/kratosjs';
-import { IAdminPermissions, ResourcePermission, PagePermission } from './entities/AdminPermissions';
-import { getPermissionsEm, getPermissionsEntity } from './db';
+import { AuthUser, Panel, getLogger, type DataFilterDetails, type DataOperation } from '@maxal_studio/kratosjs';
+import {
+	IAdminPermissions,
+	ResourcePermission,
+	PagePermission,
+	type FieldPermissions,
+} from './entities/AdminPermissions';
+import { getPermissionsEm, getPermissionsEntity, getPermissionsPanel } from './db';
 import { traverseComponent } from './structureHelper';
 
 /**
@@ -10,6 +15,11 @@ import { traverseComponent } from './structureHelper';
  */
 export const ROLE_RESOURCE_SLUG = 'admin-roles';
 export const PERMISSIONS_PAGE_SLUG = 'permissions';
+
+type RolePermissions = {
+	resources: Record<string, ResourcePermission>;
+	pages: Record<string, PagePermission>;
+};
 
 /**
  * Default deny permissions (used when no permissions found for a role)
@@ -56,10 +66,23 @@ async function loadRoleById(roleId: string | number): Promise<IAdminPermissions 
 	}
 }
 
+/** The slug that makes a role a super admin when no ids are configured for it. */
+export const SUPER_ADMIN_SLUG = 'admin';
+
 /**
- * Whether the given user is a super admin (bypasses every permission check).
- * A role is super-admin when its id is in the configured set, or — as a sensible
- * default — when the role record's slug is `admin`.
+ * Whether a role row is a super admin role: its id is configured (`superAdminRoleIds`,
+ * `markSuperAdminRole`), or its slug is `admin`. The one rule every check uses (the hooks,
+ * the editor's role list, the `editPermissions` action, role deletes).
+ */
+export function isSuperAdminRole(record: Pick<IAdminPermissions, 'id' | 'role'> | null | undefined): boolean {
+	if (!record) return false;
+	if (record.id !== null && record.id !== undefined && superAdminRoleIds.has(String(record.id))) return true;
+	return record.role === SUPER_ADMIN_SLUG;
+}
+
+/**
+ * Whether the given user is a super admin (bypasses every permission check): the user's
+ * role id is a super admin role ({@link isSuperAdminRole}).
  */
 export async function isSuperAdmin(user: AuthUser | undefined): Promise<boolean> {
 	const roleId = user?.role;
@@ -69,8 +92,7 @@ export async function isSuperAdmin(user: AuthUser | undefined): Promise<boolean>
 	if (superAdminRoleIds.has(String(roleId))) {
 		return true;
 	}
-	const record = await loadRoleById(roleId);
-	return !!record && record.role === 'admin';
+	return isSuperAdminRole(await loadRoleById(roleId));
 }
 
 /**
@@ -97,11 +119,14 @@ export async function getPermissionsForRole(roleId: string | number | undefined)
 }
 
 /**
- * Normalize field/column permission to a specific value
- * Handles boolean, string, and object formats
+ * A field's (or column's) level from a role's `fields` (or `columns`). Deny by default:
+ * - not set → `hidden` (the role sees none of the fields);
+ * - `true`, `'all'` → `editable` for every field; `false`, `'none'` → `hidden`;
+ * - `'editable'`, `'readonly'`, `'hidden'` → that level for every field;
+ * - a map → the field's entry; a field not in the map is `hidden`.
  */
 export function normalizeFieldPermission(
-	permission: Record<string, 'hidden' | 'readonly' | 'editable'> | boolean | string | undefined,
+	permission: FieldPermissions | string | undefined,
 	fieldName: string,
 ): 'hidden' | 'readonly' | 'editable' {
 	if (permission === undefined || permission === null) {
@@ -182,10 +207,46 @@ export async function hasResourceAccess(
 	}
 }
 
+/** The name core gives an export that names no action (`POST /:slug/export` without `action`). */
+export const EXPORT_ACTION = 'export';
+
 /**
- * Whether a user's role may execute a specific action (custom/bulk/header/export)
- * on a resource. Admin is always allowed; otherwise the action must be granted in
- * the role's per-action permissions. Used by the panel's actionAccessCheck hook.
+ * The names of a resource's export actions: its header and bulk actions that export to a
+ * format (`Action.exportsTo(format)`, e.g. the CSV plugin's `exportCsv` and
+ * `exportCsvSelected`), with the plugins' global table configuration applied.
+ */
+export function exportActionNames(panel: Panel | null, resourceSlug: string): Set<string> {
+	const names = new Set<string>([EXPORT_ACTION]);
+	const registered = panel?.getResources().get(resourceSlug);
+	if (!panel || !registered) return names;
+	try {
+		const table = panel.resourceTable(registered).toJSON() as any;
+		for (const action of [...(table?.headerActions ?? []), ...(table?.bulkActions ?? [])]) {
+			if (action?.name && action.export) names.add(action.name);
+		}
+	} catch (error) {
+		getLogger().error(`[PermissionsPlugin] Error reading the table of ${resourceSlug}`, { error });
+	}
+	return names;
+}
+
+/** Whether a role may export a resource's rows: `access`, `read` and `export: true`. */
+function hasExportAccess(permissions: RolePermissions, resourceSlug: string): boolean {
+	const resourcePermission = permissions.resources[resourceSlug];
+	return (
+		!!resourcePermission &&
+		resourcePermission.access === true &&
+		resourcePermission.read === true &&
+		resourcePermission.export === true
+	);
+}
+
+/**
+ * Whether a user's role may run an action on a resource (row, bulk or header actions, and
+ * exports). Super admins may run every action. An export (core's plain `export`, or an
+ * action that `exportsTo` a format) needs the resource's `export` grant (with `access` and
+ * `read`), whatever `actions` lists; any other action must be granted by name in `actions`.
+ * Used by the panel's actionAccessCheck hook.
  */
 export async function canRunAction(
 	user: AuthUser | undefined,
@@ -202,26 +263,20 @@ export async function canRunAction(
 		return false;
 	}
 	const permissions = await getPermissionsForRole(user.role);
-	return hasActionAccess(permissions, user.role, resourceSlug, actionName);
+	if (exportActionNames(getPermissionsPanel(), resourceSlug).has(actionName)) {
+		return hasExportAccess(permissions, resourceSlug);
+	}
+	return hasActionAccess(permissions, resourceSlug, actionName);
 }
 
 /**
  * Get field permission for a specific field (internal version with pre-fetched permissions)
  */
 function hasFieldAccess(
-	permissions: {
-		resources: Record<string, ResourcePermission>;
-		pages: Record<string, PagePermission>;
-	},
-	userRole: string,
+	permissions: RolePermissions,
 	resourceSlug: string,
 	fieldName: string,
 ): 'hidden' | 'readonly' | 'editable' {
-	// If role is 'admin', allow everything
-	if (userRole === 'admin') {
-		return 'editable';
-	}
-
 	const resourcePermission = permissions.resources[resourceSlug];
 
 	if (!resourcePermission || !resourcePermission.access) {
@@ -235,18 +290,10 @@ function hasFieldAccess(
  * Get column permission for a specific column (internal version with pre-fetched permissions)
  */
 function hasColumnAccess(
-	permissions: {
-		resources: Record<string, ResourcePermission>;
-		pages: Record<string, PagePermission>;
-	},
-	userRole: string,
+	permissions: RolePermissions,
 	resourceSlug: string,
 	columnName: string,
 ): 'hidden' | 'readonly' | 'editable' {
-	if (userRole === 'admin') {
-		return 'editable';
-	}
-
 	const resourcePermission = permissions.resources[resourceSlug];
 
 	if (!resourcePermission || !resourcePermission.access) {
@@ -259,19 +306,7 @@ function hasColumnAccess(
 /**
  * Check if user has access to a specific action (with pre-fetched permissions)
  */
-function hasActionAccess(
-	permissions: {
-		resources: Record<string, ResourcePermission>;
-		pages: Record<string, PagePermission>;
-	},
-	userRole: string,
-	resourceSlug: string,
-	actionName: string,
-): boolean {
-	if (userRole === 'admin') {
-		return true;
-	}
-
+function hasActionAccess(permissions: RolePermissions, resourceSlug: string, actionName: string): boolean {
 	const resourcePermission = permissions.resources[resourceSlug];
 
 	if (!resourcePermission || !resourcePermission.access) {
@@ -299,19 +334,7 @@ function hasActionAccess(
 /**
  * Check if user has access to a specific widget (with pre-fetched permissions)
  */
-function hasWidgetAccess(
-	permissions: {
-		resources: Record<string, ResourcePermission>;
-		pages: Record<string, PagePermission>;
-	},
-	userRole: string,
-	resourceSlug: string,
-	widgetName: string,
-): boolean {
-	if (userRole === 'admin') {
-		return true;
-	}
-
+function hasWidgetAccess(permissions: RolePermissions, resourceSlug: string, widgetName: string): boolean {
 	const resourcePermission = permissions.resources[resourceSlug];
 
 	if (!resourcePermission || !resourcePermission.access) {
@@ -365,18 +388,10 @@ export async function hasPageAccess(user: AuthUser | undefined, pageSlug: string
 /**
  * Recursively filter a single component by permissions (handles .schema, .components, .tabs)
  */
-function filterComponentByPermissions(
-	component: any,
-	permissions: {
-		resources: Record<string, ResourcePermission>;
-		pages: Record<string, PagePermission>;
-	},
-	userRole: string,
-	resourceSlug: string,
-): any | null {
+function filterComponentByPermissions(component: any, permissions: RolePermissions, resourceSlug: string): any | null {
 	// Field with name: apply permission
 	if (component.name) {
-		const permission = hasFieldAccess(permissions, userRole, resourceSlug, component.name);
+		const permission = hasFieldAccess(permissions, resourceSlug, component.name);
 		if (permission === 'hidden') {
 			return null;
 		}
@@ -388,7 +403,7 @@ function filterComponentByPermissions(
 	// Nested .schema (Section, Group, Repeater); remove section if no fields left
 	if (component.schema && Array.isArray(component.schema)) {
 		const filtered = component.schema
-			.map((nested: any) => filterComponentByPermissions(nested, permissions, userRole, resourceSlug))
+			.map((nested: any) => filterComponentByPermissions(nested, permissions, resourceSlug))
 			.filter((c: any) => c !== null);
 		if (filtered.length === 0) {
 			return null;
@@ -399,7 +414,7 @@ function filterComponentByPermissions(
 	// Nested .components; remove container if no fields left
 	if (component.components && Array.isArray(component.components)) {
 		const filtered = component.components
-			.map((nested: any) => filterComponentByPermissions(nested, permissions, userRole, resourceSlug))
+			.map((nested: any) => filterComponentByPermissions(nested, permissions, resourceSlug))
 			.filter((c: any) => c !== null);
 		if (filtered.length === 0) {
 			return null;
@@ -416,7 +431,7 @@ function filterComponentByPermissions(
 					return { ...tab, schema: [] };
 				}
 				const filtered = tabSchema
-					.map((nested: any) => filterComponentByPermissions(nested, permissions, userRole, resourceSlug))
+					.map((nested: any) => filterComponentByPermissions(nested, permissions, resourceSlug))
 					.filter((c: any) => c !== null);
 				return { ...tab, schema: filtered };
 			})
@@ -453,7 +468,7 @@ export async function filterFormSchema(schema: any, user: AuthUser | undefined, 
 	const permissions = await getPermissionsForRole(user.role);
 
 	const filteredComponents = schema.components
-		.map((component: any) => filterComponentByPermissions(component, permissions, user.role!, resourceSlug))
+		.map((component: any) => filterComponentByPermissions(component, permissions, resourceSlug))
 		.filter((c: any) => c !== null);
 
 	return {
@@ -463,7 +478,24 @@ export async function filterFormSchema(schema: any, user: AuthUser | undefined, 
 }
 
 /**
- * Filter table schema based on permissions
+ * The names of the widgets a role may see on a resource (`widgets`, deny by default).
+ * @internal used by the widget endpoint's refusal
+ */
+export function grantedWidgets(
+	permissions: RolePermissions,
+	resourceSlug: string,
+	names: string[],
+): { granted: string[]; denied: string[] } {
+	const granted: string[] = [];
+	const denied: string[] = [];
+	for (const name of names) (hasWidgetAccess(permissions, resourceSlug, name) ? granted : denied).push(name);
+	return { granted, denied };
+}
+
+/**
+ * Filter table schema based on permissions. Columns follow `columns`, row/bulk/header actions
+ * follow `actions` by name, except export actions (`exportsTo(format)`), which follow the
+ * resource's `export` grant; widgets follow `widgets`; tabs follow `tabs` when it is set.
  */
 export async function filterTableSchema(schema: any, user: AuthUser | undefined, resourceSlug: string): Promise<any> {
 	if (!schema) {
@@ -476,6 +508,7 @@ export async function filterTableSchema(schema: any, user: AuthUser | undefined,
 			columns: [],
 			actions: [],
 			bulkActions: [],
+			headerActions: [],
 			widgets: [],
 		};
 	}
@@ -487,12 +520,18 @@ export async function filterTableSchema(schema: any, user: AuthUser | undefined,
 
 	// Fetch permissions once for all column checks
 	const permissions = await getPermissionsForRole(user.role);
+	const canExport = hasExportAccess(permissions, resourceSlug);
+	const actionAllowed = (action: any) => {
+		if (!action?.name) return true;
+		if (action.export) return canExport;
+		return hasActionAccess(permissions, resourceSlug, action.name);
+	};
 
 	// Filter columns
 	if (schema.columns && Array.isArray(schema.columns)) {
 		const filteredColumns = schema.columns.map((column: any) => {
 			if (column.name) {
-				const permission = hasColumnAccess(permissions, user.role!, resourceSlug, column.name);
+				const permission = hasColumnAccess(permissions, resourceSlug, column.name);
 				if (permission === 'hidden') {
 					return null; // Remove column
 				}
@@ -505,52 +544,17 @@ export async function filterTableSchema(schema: any, user: AuthUser | undefined,
 		schema.columns = filteredColumns.filter((c: any) => c !== null);
 	}
 
-	// Filter actions
-	if (schema.actions && Array.isArray(schema.actions)) {
-		const filteredActions = schema.actions.map((action: any) => {
-			if (action.name) {
-				const hasAccess = hasActionAccess(permissions, user.role!, resourceSlug, action.name);
-				return hasAccess ? action : null;
-			}
-			return action;
-		});
-		schema.actions = filteredActions.filter((a: any) => a !== null);
-	}
-
-	// Filter bulk actions
-	if (schema.bulkActions && Array.isArray(schema.bulkActions)) {
-		const filteredBulkActions = schema.bulkActions.map((action: any) => {
-			if (action.name) {
-				const hasAccess = hasActionAccess(permissions, user.role!, resourceSlug, action.name);
-				return hasAccess ? action : null;
-			}
-			return action;
-		});
-		schema.bulkActions = filteredBulkActions.filter((a: any) => a !== null);
-	}
-
-	// Filter header actions
-	if (schema.headerActions && Array.isArray(schema.headerActions)) {
-		const filteredHeaderActions = schema.headerActions.map((action: any) => {
-			if (action.name) {
-				const hasAccess = hasActionAccess(permissions, user.role!, resourceSlug, action.name);
-				return hasAccess ? action : null;
-			}
-			return action;
-		});
-		schema.headerActions = filteredHeaderActions.filter((a: any) => a !== null);
+	for (const key of ['actions', 'bulkActions', 'headerActions'] as const) {
+		if (Array.isArray(schema[key])) {
+			schema[key] = schema[key].filter(actionAllowed);
+		}
 	}
 
 	// Filter widgets
 	if (schema.widgets && Array.isArray(schema.widgets)) {
-		const filteredWidgets = schema.widgets.map((widget: any) => {
-			if (widget.name) {
-				const hasAccess = hasWidgetAccess(permissions, user.role!, resourceSlug, widget.name);
-				return hasAccess ? widget : null;
-			}
-			return widget;
-		});
-		schema.widgets = filteredWidgets.filter((w: any) => w !== null);
+		schema.widgets = schema.widgets.filter(
+			(widget: any) => !widget?.name || hasWidgetAccess(permissions, resourceSlug, widget.name),
+		);
 	}
 
 	// Filter tabs (using already fetched permissions)
@@ -574,23 +578,27 @@ export async function filterTableSchema(schema: any, user: AuthUser | undefined,
 }
 
 /**
+ * The key a page block's permission is stored under (`pages[slug].blocks[key]`), the same
+ * for the filter and the editor: the block's title; for a widget block its label or name;
+ * else the form block's name, the table's resource (`TableBlock.forResource(slug)` or a
+ * table block's own resource), an explicit id or name; else `block-<type>`. Never the
+ * block's position: a form block's result blocks would otherwise share the page's keys.
+ */
+export function blockIdentifier(block: any): string {
+	if (block?.title) return String(block.title);
+	if (block?.type === 'widget' && block.widget) {
+		const name = block.widget.label || block.widget.name;
+		if (name) return String(name);
+	}
+	const key = block?.form?.name || block?.table?.resource || block?.resource || block?.id || block?.name;
+	return key ? String(key) : `block-${block?.type ?? 'block'}`;
+}
+
+/**
  * Filter page blocks based on permissions (internal version with pre-fetched permissions)
  */
-function filterPageBlocksInternal(
-	blocks: any[],
-	permissions: {
-		resources: Record<string, ResourcePermission>;
-		pages: Record<string, PagePermission>;
-	},
-	userRole: string,
-	pageSlug: string,
-): any[] {
+function filterPageBlocksInternal(blocks: any[], permissions: RolePermissions, pageSlug: string): any[] {
 	if (!blocks || !Array.isArray(blocks)) {
-		return blocks;
-	}
-
-	// If role is 'admin', allow everything
-	if (userRole === 'admin') {
 		return blocks;
 	}
 
@@ -602,36 +610,10 @@ function filterPageBlocksInternal(
 
 	const blockPermissions = pagePermission.blocks || {};
 
-	const filteredBlocks = blocks.map((block: any, index: number) => {
-		// Use title as the primary identifier (as requested)
-		// If no title, use widget.label or widget.name for widgets
-		let identifier = block.title;
-
-		// If no title, try to generate one from other properties
-		if (!identifier) {
-			if (block.type === 'widget' && block.widget) {
-				// For widgets, prefer label over name
-				identifier = block.widget.label || block.widget.name;
-			} else {
-				identifier =
-					block.form?.name || // Form name
-					block.table?.resource || // Table resource slug
-					block.id || // Explicit ID
-					block.name || // Explicit name
-					String(index); // Fallback to index
-			}
-		}
-
-		// Check block permission by identifier
-		const blockPermission = blockPermissions[identifier];
-
-		// Determine if block should be visible
-		let isVisible = true;
-		if (blockPermission !== undefined) {
-			isVisible = blockPermission === true || blockPermission === 'visible';
-		}
-
-		if (!isVisible) {
+	const filteredBlocks = blocks.map((block: any) => {
+		// Visible unless its key is set to hidden (false / 'hidden')
+		const blockPermission = blockPermissions[blockIdentifier(block)];
+		if (blockPermission !== undefined && blockPermission !== true && blockPermission !== 'visible') {
 			return null; // Remove block
 		}
 
@@ -641,7 +623,7 @@ function filterPageBlocksInternal(
 				if (tab.blocks && Array.isArray(tab.blocks)) {
 					return {
 						...tab,
-						blocks: filterPageBlocksInternal(tab.blocks, permissions, userRole, pageSlug),
+						blocks: filterPageBlocksInternal(tab.blocks, permissions, pageSlug),
 					};
 				}
 				return tab;
@@ -678,7 +660,7 @@ export async function filterPageBlocks(blocks: any[], user: AuthUser | undefined
 	// Fetch permissions once for all block checks
 	const permissions = await getPermissionsForRole(user.role);
 
-	return filterPageBlocksInternal(blocks, permissions, user.role, pageSlug);
+	return filterPageBlocksInternal(blocks, permissions, pageSlug);
 }
 
 /** The names a resource's records are filtered by: form fields and table columns. */
@@ -753,29 +735,25 @@ function withoutPath(record: any, path: string[]): any {
 /**
  * Filter a single record by removing hidden fields based on permissions.
  *
- * Lists follow the column permissions (a form-only field follows its field permission);
- * a single record follows the field permissions (a table-only column follows its column
- * permission). A hidden dotted column (`author.email`) removes that value from the
- * populated relation.
+ * Lists and exports follow the column permissions (a form-only field follows its field
+ * permission); a single record (and an action's records) follows the field permissions (a
+ * table-only column follows its column permission). A hidden dotted column
+ * (`author.email`) removes that value from the populated relation.
  */
 function filterRecordFields(
 	record: any,
 	resourceSlug: string,
-	operation: 'create' | 'read' | 'update' | 'delete' | 'list' | 'findById',
+	operation: DataOperation,
 	names: ResourceFieldNames,
-	permissions: {
-		resources: Record<string, ResourcePermission>;
-		pages: Record<string, PagePermission>;
-	},
-	userRole: string,
+	permissions: RolePermissions,
 ): any {
 	if (!record || typeof record !== 'object') {
 		return record;
 	}
 
-	const fieldHidden = (name: string) => hasFieldAccess(permissions, userRole, resourceSlug, name) === 'hidden';
-	const columnHidden = (name: string) => hasColumnAccess(permissions, userRole, resourceSlug, name) === 'hidden';
-	const isList = operation === 'list';
+	const fieldHidden = (name: string) => hasFieldAccess(permissions, resourceSlug, name) === 'hidden';
+	const columnHidden = (name: string) => hasColumnAccess(permissions, resourceSlug, name) === 'hidden';
+	const isList = operation === 'list' || operation === 'export';
 
 	let filteredRecord: any = {};
 
@@ -821,15 +799,57 @@ function filterRecordFields(
 }
 
 /**
- * Filter records based on permissions
- * Removes hidden fields from records based on field-level permissions, similar to schema filtering
+ * Whether a role may do `operation` on a resource's records at all (always with `access`):
+ * - `list`, `findById`, `read`: `read`; `create`, `update`, `delete`: that flag;
+ * - `action`: `read` and the action (`details.action`) granted by name in `actions` (not
+ *   `update`: an action that writes also needs `update`, which core checks for `.writes()`);
+ * - `export`: `read` and `export: true`.
+ * Unknown operations are refused.
+ */
+function operationAllowed(
+	permissions: RolePermissions,
+	resourceSlug: string,
+	operation: DataOperation,
+	details?: DataFilterDetails,
+): boolean {
+	const resourcePermission = permissions.resources[resourceSlug];
+	if (!resourcePermission || resourcePermission.access !== true) return false;
+	switch (operation) {
+		case 'list':
+		case 'findById':
+		case 'read':
+			return resourcePermission.read === true;
+		case 'create':
+			return resourcePermission.create === true;
+		case 'update':
+			return resourcePermission.update === true;
+		case 'delete':
+			return resourcePermission.delete === true;
+		case 'action':
+			return (
+				resourcePermission.read === true &&
+				typeof details?.action === 'string' &&
+				hasActionAccess(permissions, resourceSlug, details.action)
+			);
+		case 'export':
+			return hasExportAccess(permissions, resourceSlug);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Filter records based on permissions (the panel's dataFilter hook): no records when the
+ * role may not do `operation` on the resource, else each record without the fields and
+ * columns the role may not see.
  */
 export async function filterRecords(
 	records: any[],
 	resourceSlug: string,
-	operation: 'create' | 'read' | 'update' | 'delete' | 'list' | 'findById',
+	operation: DataOperation,
 	user: AuthUser | undefined,
 	panel?: Panel | null,
+	details?: DataFilterDetails,
 ): Promise<any[]> {
 	if (!user || !user.role) {
 		// No user or role - deny all records
@@ -840,42 +860,17 @@ export async function filterRecords(
 	if (await isSuperAdmin(user)) {
 		return records;
 	}
-
-	// Map operation to resource operation for access check
-	let resourceOperation: 'create' | 'read' | 'update' | 'delete' = 'read';
-	if (operation === 'list' || operation === 'findById') {
-		resourceOperation = 'read';
-	} else if (operation === 'create') {
-		resourceOperation = 'create';
-	} else if (operation === 'update') {
-		resourceOperation = 'update';
-	} else if (operation === 'delete') {
-		resourceOperation = 'delete';
-	}
-
-	// Check if user has access to the resource operation
-	const hasAccess = await hasResourceAccess(user, resourceSlug, resourceOperation);
-	if (!hasAccess) {
-		// No access - return empty array
+	if (resourceSlug === ROLE_RESOURCE_SLUG) {
 		return [];
 	}
 
-	// Get permissions to check field-level access (fetch once for all records)
 	const permissions = await getPermissionsForRole(user.role);
-	const resourcePermission = permissions.resources[resourceSlug];
-
-	// If no resource permission or no access, return empty array
-	if (!resourcePermission || !resourcePermission.access) {
+	if (!operationAllowed(permissions, resourceSlug, operation, details)) {
 		return [];
 	}
 
 	// The form fields and table columns: only these are filtered
 	const names = getResourceFieldNames(panel || null, resourceSlug);
 
-	// Filter each record by removing hidden fields (using pre-fetched permissions)
-	const filteredRecords = records.map(record => {
-		return filterRecordFields(record, resourceSlug, operation, names, permissions, user.role!);
-	});
-
-	return filteredRecords;
+	return records.map(record => filterRecordFields(record, resourceSlug, operation, names, permissions));
 }

@@ -86,6 +86,17 @@ const sq = {
 	'editor.empty.pages.desc': 'Nuk ka faqe të personalizuara të regjistruara në këtë panel.',
 	'editor.resources_count': '{count} nga {total} burime',
 	'editor.pages_count': '{count} nga {total} faqe',
+	'errors.role_required': 'Roli kërkohet',
+	'errors.role_mismatch': 'Roli në trup nuk është roli në adresë',
+	'errors.role_not_found': 'Ky rol nuk ekziston: krijojeni fillimisht te faqja e roleve',
+	'errors.super_admin_role_full': 'Një rol super administratori ka të gjitha lejet',
+	'errors.super_admin_role': 'Një rol super administratori nuk mund të fshihet',
+	'errors.role_in_use': '{count} përdorues e kanë ende këtë rol: jepuni fillimisht një rol tjetër',
+	'errors.role_slug_invalid': 'Emri duhet të ketë shkronja (çelësi i rolit bëhet prej tyre)',
+	'errors.role_slug_fixed': 'Çelësi i një roli nuk mund të ndryshojë pasi roli ekziston',
+	'errors.roles_fixed': 'Rolet janë të fiksuara: nuk mund të krijohen, riemërtohen ose fshihen',
+	widget_denied: 'Roli juaj nuk mund ta shohë këtë widget',
+	'crud.export': 'Eksporto',
 };
 
 export default sq;

@@ -1,4 +1,5 @@
 import type { EntityManager, EntitySchema } from '@mikro-orm/core';
+import type { Panel } from '@maxal_studio/kratosjs';
 import { PermissionsPlugin } from './PermissionsPlugin';
 import type { IAdminPermissions } from './entities/AdminPermissions';
 
@@ -15,4 +16,9 @@ export function getPermissionsEm(): EntityManager {
  */
 export function getPermissionsEntity(): EntitySchema<IAdminPermissions> {
 	return PermissionsPlugin.getEntity();
+}
+
+/** The panel the plugin is registered on, or null before `register()`. */
+export function getPermissionsPanel(): Panel | null {
+	return PermissionsPlugin.getPanel();
 }

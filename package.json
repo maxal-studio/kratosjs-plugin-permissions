@@ -1,6 +1,6 @@
 {
   "name": "@maxal_studio/kratosjs-plugin-permissions",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "description": "Role-based permissions for KratosJs panels (MongoDB + SQL)",
   "main": "./dist/server/index.js",
   "types": "./dist/server/index.d.ts",
@@ -35,8 +35,8 @@
   "author": "MaxAl",
   "license": "MIT",
   "peerDependencies": {
-    "@maxal_studio/kratosjs": "^4.0.0",
-    "@maxal_studio/kratosjs-react": "^4.0.0",
+    "@maxal_studio/kratosjs": "^5.0.0",
+    "@maxal_studio/kratosjs-react": "^5.0.0",
     "@mikro-orm/core": "^7.0.0",
     "@mikro-orm/migrations": "^7.0.0",
     "react": "^19.0.0",

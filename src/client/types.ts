@@ -1,13 +1,21 @@
 export type PermissionLevel = 'hidden' | 'readonly' | 'editable';
 
+/**
+ * A role's `fields`/`columns` as stored: a per-name map, or a shorthand for every one
+ * (`'all'`/`true` = editable, `'none'`/`false` = hidden, or a level).
+ */
+export type FieldPermissions = Record<string, PermissionLevel> | boolean | 'all' | 'none' | PermissionLevel;
+
 export interface ResourcePermission {
 	access: boolean;
 	create: boolean;
 	read: boolean;
 	update: boolean;
 	delete: boolean;
-	fields?: Record<string, PermissionLevel>;
-	columns?: Record<string, PermissionLevel>;
+	/** Export rows (the plain export and every export action) */
+	export?: boolean;
+	fields?: FieldPermissions;
+	columns?: FieldPermissions;
 	actions?: Record<string, boolean>;
 	widgets?: Record<string, boolean>;
 	tabs?: Record<string, boolean>;
@@ -43,6 +51,8 @@ export interface StructureResource {
 	columns: StructureField[];
 	extraFields: StructureField[];
 	actions: string[];
+	/** The table has export actions (shows the Export toggle) */
+	exportable?: boolean;
 	widgets: string[];
 	tabs: string[];
 }
