@@ -105,6 +105,13 @@ describe.each(databases)('roleColumnMigration on $name', ({ options }) => {
 			const [account] = await orm.em.fork().find(Account, {}, { populate: ['role'] as any });
 			expect((account as any).role.role).toBe('editor');
 
+			// Down of the role column only: the column goes, the users and their table stay
+			await orm.migrator.down();
+			const kept = await orm.em.fork().getConnection().execute('select email from account');
+			expect(kept.map((row: any) => row.email)).toEqual(['ada@example.com']);
+			const after = (await orm.schema.getUpdateSchemaSQL({ wrap: false })).toLowerCase();
+			expect(after).toContain('role_id');
+			expect(after).not.toContain('create table');
 			await orm.migrator.down({ to: 0 });
 		} finally {
 			await orm.schema.drop({ dropMigrationsTable: true }).catch(() => undefined);

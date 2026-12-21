@@ -116,6 +116,17 @@ describe('the editor save goes through the admin-roles resource', () => {
 		expect(res.body.code).toBe('super_admin_role');
 	});
 
+	it("needs the session's CSRF token (the editor sends it through authenticatedFetch)", async () => {
+		const client = await app.as(adminId);
+		const res = await client.post<any>(
+			'/permissions/save',
+			{ role: 'editor', resources: {} },
+			{ query: { role: 'editor' }, csrf: false },
+		);
+		expect(res.status).toBe(419);
+		expect(seen.before).toHaveLength(0);
+	});
+
 	it('encodes the role in the redirect to the editor', async () => {
 		const client = await app.as(adminId);
 		const res = await client.post<any>('/permissions/save', { role: 'ops&x=1' });

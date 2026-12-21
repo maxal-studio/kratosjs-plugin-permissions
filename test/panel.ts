@@ -59,6 +59,8 @@ export interface StartOptions {
 	appExtendsRole?: boolean;
 	/** Plugins after the permissions plugin. */
 	plugins?: any[];
+	/** Guards (`auth({ guards })`); default: core's (a session guard `admin` on `default`). */
+	guards?: Record<string, any>;
 }
 
 /** A panel over in-memory SQLite with session auth, the users entity and the plugin. */
@@ -96,6 +98,7 @@ export async function startPanel(options: StartOptions = {}): Promise<TestPanel>
 					...(options.appExtendsRole === false ? {} : { extendUser: (user: any) => ({ role: user.role }) }),
 				}),
 			},
+			...(options.guards ? { guards: options.guards } : {}),
 		} as any)
 		.resources([...(options.userResource === false ? [] : [UserResource]), ...(options.resources ?? [])] as any);
 	options.configure?.(panel, User);

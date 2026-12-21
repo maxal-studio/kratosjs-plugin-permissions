@@ -64,7 +64,7 @@ export function createDefaultResourcePermission(): ResourcePermission {
 		columns: {},
 		actions: {},
 		widgets: {},
-		tabs: {},
+		// No tabs: every tab, as the server reads it (see isTabAllowed)
 	};
 }
 
@@ -77,8 +77,28 @@ export function ensureResourcePermission(data: PermissionsData, resourceSlug: st
 	if (!perm.columns) perm.columns = {};
 	if (!perm.actions) perm.actions = {};
 	if (!perm.widgets) perm.widgets = {};
-	if (!perm.tabs) perm.tabs = {};
+	// `tabs` stays unset when the role has none: the server then shows every tab
 	return perm;
+}
+
+/**
+ * Whether a role may see a table tab, read as the server reads it (`filterTableSchema`):
+ * `tabs` left out → every tab; else the tab's entry.
+ */
+export function isTabAllowed(perm: ResourcePermission, tab: string): boolean {
+	if (perm.tabs === undefined || perm.tabs === null) return true;
+	return perm.tabs[tab] === true;
+}
+
+/**
+ * Allow or deny one tab. A role without `tabs` (every tab) is first spelled out with every
+ * tab allowed, so the others stay allowed.
+ */
+export function setTabAllowed(perm: ResourcePermission, allTabs: string[], tab: string, allowed: boolean): void {
+	if (perm.tabs === undefined || perm.tabs === null) {
+		perm.tabs = Object.fromEntries(allTabs.map(each => [each, true]));
+	}
+	perm.tabs[tab] = allowed;
 }
 
 export function getFieldLevel(perm: ResourcePermission, fieldName: string): PermissionLevel {

@@ -12,6 +12,8 @@ import {
 	setAllColumnLevels,
 	setAllFieldLevels,
 	setFieldLevel,
+	setTabAllowed,
+	isTabAllowed,
 } from './permissionUtils';
 import {
 	CheckboxPermissionGroup,
@@ -355,12 +357,9 @@ export function ResourceCard({
 							{activeSubPanel === 'tabs' && (
 								<CheckboxPermissionGroup
 									items={resourceInfo.tabs.map(t => ({ key: t, label: t }))}
-									values={perm.tabs || {}}
+									values={Object.fromEntries(resourceInfo.tabs.map(tab => [tab, isTabAllowed(perm, tab)]))}
 									onChange={(key, checked) =>
-										updatePerm(p => {
-											if (!p.tabs) p.tabs = {};
-											p.tabs[key] = checked;
-										})
+										updatePerm(p => setTabAllowed(p, resourceInfo.tabs, key, checked))
 									}
 									onSelectAll={checked =>
 										updatePerm(p => {

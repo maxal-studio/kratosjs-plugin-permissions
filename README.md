@@ -85,7 +85,9 @@ A user source that does not load the user entity (your own `defineUserSource`, o
 at start. A signed-in user without a role is denied every resource and page, and the plugin
 logs it once per user (`Signed-in user 7 has no role: …`).
 
-The user is read again on every request, so a role change applies at the next request.
+The user is read again on every request (sessions and tokens alike), so a role change applies
+at the next request; with `auth({ cacheMs })` a session keeps the user it cached for up to
+`cacheMs`.
 
 ## Super admins
 
@@ -172,6 +174,9 @@ const migrationsList = [
 const ormEntities = [...appEntities, ...entities("sql")];
 ```
 
+Add `roleColumnMigration` only where the user table has no `role_id` yet: a database that
+`updateSchema` (or a migration of your own) already gave the column would fail on it.
+
 `roleColumnMigration({ table, column = 'role_id', name })` adds a nullable column with a
 foreign key to `admin_permissions(id)` (`on delete set null`) and, on MySQL/MariaDB and
 SQLite, an index, named as MikroORM names them (`user_role_id_foreign`, `user_role_id_index`),
@@ -257,7 +262,8 @@ may see answer as before.
 
 ### Tabs and page blocks
 
-These two are **allowed by default**: `tabs` left out shows every tab, and a page block is
+These two are **allowed by default**: `tabs` left out shows every tab (the editor shows them
+checked, and keeps the others allowed when you uncheck one), and a page block is
 visible unless its key is set to `false` (or `'hidden'`). A block's key is its title; for a
 widget block its label or name; else the form block's name, the table's resource
 (`TableBlock.forResource('orders')` → `orders`), an explicit id or name; else

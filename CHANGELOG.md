@@ -72,6 +72,11 @@ KratosJs 4, stay on `4.x`.
   operations are now denied).
 - `TableBlock.forResource()` blocks were not found by their resource, and blocks without a title
   shared index keys with a form's result blocks.
+- The editor showed the tabs of a role without `tabs` (every tab allowed) as unchecked, and its
+  next save wrote `tabs: []`, which hides every tab. It now shows them allowed and keeps the
+  others allowed when one is unchecked.
+- `AdminPermissions.description` is `text`, as the plugin's migration creates it; with
+  `updateSchema`, a `varchar(255)` column made by 4.x is widened to `text`.
 
 ## 4.0.0
 

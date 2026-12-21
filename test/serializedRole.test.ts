@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { getLogger } from '@maxal_studio/kratosjs';
+import { getLogger, requireAuth, sessionGuard, tokenGuard } from '@maxal_studio/kratosjs';
 import { startPanel, type TestPanel } from './panel';
 
 /**
@@ -14,7 +14,15 @@ let editorId: number;
 let noRoleId: number;
 
 beforeAll(async () => {
-	app = await startPanel({ appExtendsRole: false });
+	app = await startPanel({
+		appExtendsRole: false,
+		guards: { admin: sessionGuard({ users: 'default' }), api: tokenGuard({ users: 'default' }) },
+		configure: panel => {
+			panel.route('get', '/whoami', requireAuth(panel, { guard: 'api' }), (req: any, reply: any) => {
+				reply.json({ role: req.authUser?.role ?? null });
+			});
+		},
+	});
 	const adminRole = await app.role('admin');
 	const editorRole = await app.role('editor', {
 		resources: {
@@ -61,5 +69,37 @@ describe('the signed-in user carries its role (no extendUser in the app)', () =>
 		const lines = warn.mock.calls.map(call => String(call[0])).filter(line => line.includes('has no role'));
 		warn.mockRestore();
 		expect(lines).toHaveLength(1);
+	});
+});
+
+describe('the role comes from the user as stored now', () => {
+	it('a token-guard user carries its role id too', async () => {
+		const { plainText: token } = await app.panel.auth().tokens.create({
+			guard: 'api',
+			user: { id: editorId },
+			name: 'CI',
+			expiresIn: '1h',
+		} as any);
+		const res = await (await app.as(editorId)).withToken(token).get<any>('/whoami', { root: true } as any);
+		expect(res.status).toBe(200);
+		const em = app.panel.getEm().fork();
+		const stored: any = await em.findOne(app.User, editorId);
+		expect(res.body.role).toBe(String(stored.role.id));
+	});
+
+	it('a role changed while the session is live applies at the next request', async () => {
+		const client = await app.as(noRoleId);
+		expect((await client.post<any>('/users/list', {})).status).toBe(403);
+		const em = app.panel.getEm().fork();
+		const user: any = await em.findOne(app.User, noRoleId);
+		const editor: any = await em.findOne(app.User, editorId);
+		user.role = editor.role;
+		await em.flush();
+		try {
+			expect((await client.post<any>('/users/list', {})).status).toBe(200);
+		} finally {
+			user.role = null;
+			await em.flush();
+		}
 	});
 });

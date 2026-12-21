@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeFieldPermission } from '../permissionsHelper';
 import {
+	createDefaultResourcePermission,
 	ensureResourcePermission,
 	getColumnLevel,
 	getFieldLevel,
 	getResourceStatus,
+	isTabAllowed,
 	setFieldLevel,
+	setTabAllowed,
 } from './permissionUtils';
 
 /**
@@ -51,5 +54,32 @@ describe('the editor reads the shorthands as the server does', () => {
 		};
 		const info: any = { fields: [{ name: 'title' }], columns: [{ name: 'title' }], extraFields: [] };
 		expect(getResourceStatus(perm, info)).toBe('enabled');
+	});
+});
+
+/**
+ * Tabs are allowed by default on the server (`tabs` left out: every tab). The editor gave a
+ * role without `tabs` an empty map, so it showed every tab unchecked, and its next save wrote
+ * `tabs: []`, which hides every tab.
+ */
+describe('the editor reads tabs as the server does', () => {
+	it('a role without tabs keeps them unset when the editor loads it (every tab allowed)', () => {
+		const data: any = { role: 'r', resources: { posts: { access: true, read: true } }, pages: {} };
+		const perm = ensureResourcePermission(data, 'posts');
+		expect(perm.tabs).toBeUndefined();
+		expect(createDefaultResourcePermission().tabs).toBeUndefined();
+		expect(['drafts', 'published'].map(tab => isTabAllowed(perm, tab))).toEqual([true, true]);
+	});
+
+	it('unchecking one tab of a role without tabs keeps the others allowed', () => {
+		const perm: any = { access: true };
+		setTabAllowed(perm, ['drafts', 'published'], 'drafts', false);
+		expect(perm.tabs).toEqual({ drafts: false, published: true });
+	});
+
+	it('a saved list or map is read per tab', () => {
+		expect(isTabAllowed({ tabs: { drafts: true } } as any, 'drafts')).toBe(true);
+		expect(isTabAllowed({ tabs: { drafts: true } } as any, 'published')).toBe(false);
+		expect(isTabAllowed({ tabs: {} } as any, 'drafts')).toBe(false);
 	});
 });
