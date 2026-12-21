@@ -145,12 +145,52 @@ describe('the editor save goes through the admin-roles resource', () => {
 	});
 });
 
-describe('fresh auth for the save', () => {
-	// TODO(G2): when core exports requireFreshAuth, the option guards the save route; this
-	// test then checks the 403 fresh_auth_required instead.
-	it('refuses to start when requireFreshAuth is asked for and core has none', async () => {
-		const core: any = await import('@maxal_studio/kratosjs');
-		if (typeof core.requireFreshAuth === 'function') return;
-		await expect(startPanel({ plugin: { requireFreshAuth: true } as any })).rejects.toThrow(/requireFreshAuth/);
+describe('fresh auth for the save (on by default)', () => {
+	let fresh: TestPanel;
+	let ownerId: number;
+
+	beforeAll(async () => {
+		// The app's auth config leaves 'permissions.save' on (core's default list)
+		fresh = await startPanel({ freshAuth: {} });
+		const adminRole = await fresh.role('admin');
+		await fresh.role('editor');
+		ownerId = await fresh.user('owner@example.com', adminRole, 'owner-password-1');
+	});
+	afterAll(async () => {
+		await fresh?.close();
+	});
+
+	const save = (client: any) =>
+		client.post('/permissions/save', { role: 'editor', resources: grant, pages: {} }, { query: { role: 'editor' } });
+
+	it("answers 403 fresh_auth_required through core's requireFreshAuth, then 200 after /auth/confirm", async () => {
+		const client = await fresh.as(ownerId);
+		const refused = await save(client);
+		expect(refused.status).toBe(403);
+		expect(refused.body.code).toBe('fresh_auth_required');
+		expect(refused.body.details.methods.map((m: any) => m.name ?? m)).toContain('password');
+		expect((await fresh.panel.getEm().fork().findOne(PermissionsPlugin.getEntity() as any, { role: 'editor' } as any) as any).resources).toEqual({});
+
+		const confirmed = await client.post<any>('/auth/confirm', { method: 'password', payload: { password: 'owner-password-1' } });
+		expect(confirmed.status).toBe(200);
+		expect((await save(client)).status).toBe(200);
+	});
+
+	it('a sign-in a moment ago is fresh', async () => {
+		const client = (await import('@maxal_studio/kratosjs/testing')).createTestClient(fresh.panel);
+		await client.login({ email: 'owner@example.com', password: 'owner-password-1' });
+		expect((await save(client)).status).toBe(200);
+	});
+
+	it('requireFreshAuth: false turns it off', async () => {
+		const off = await startPanel({ freshAuth: {}, plugin: { requireFreshAuth: false } });
+		try {
+			const role = await off.role('admin');
+			await off.role('editor');
+			const id = await off.user('o@example.com', role);
+			expect((await save(await off.as(id))).status).toBe(200);
+		} finally {
+			await off.close();
+		}
 	});
 });

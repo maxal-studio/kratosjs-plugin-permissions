@@ -47,7 +47,7 @@ Options:
 | `superAdminRoleIds` | none    | Role ids whose users are super admins (also `PermissionsPlugin.markSuperAdminRole(id)`)    |
 | `userEntityName`    | `User`  | The user entity the `role` relation goes on                                                |
 | `fixedRoles`        | `false` | Nobody may create, delete or rename roles ([Roles](#roles))                                |
-| `requireFreshAuth`  | off     | Saving permissions needs a fresh sign-in confirmation ([The editor's save](#the-editors-save)) |
+| `requireFreshAuth`  | `true`  | Saving permissions needs a recent sign-in or confirmation ([The editor's save](#the-editors-save)) |
 
 **Client:** nothing to do in an app scaffolded by the KratosJs CLI: the plugin declares its
 client (the Permissions page) in `package.json`, and the admin entry's `virtual:kratos-client`
@@ -301,9 +301,22 @@ It refuses a role that does not exist (`404 role_not_found`: create roles on the
 a body role other than the query's (`400 role_mismatch`) and a super admin role
 (`400 super_admin_role`: it has every permission).
 
-`new PermissionsPlugin({ requireFreshAuth: true })` (or `{ within: '5m', methods: ['totp'] }`)
-makes the save need a fresh confirmation of the super admin's sign-in, through core's
-`requireFreshAuth`. `start()` fails when the installed core has no `requireFreshAuth`.
+The save needs a recent sign-in or confirmation of the super admin (core's
+`requireFreshAuth` with the action `'permissions.save'`, 5 minutes by default). A save without
+one answers `403 fresh_auth_required`; the admin panel then asks the user to confirm (password,
+or a code with the 2FA plugin) and sends the save again. Tune or turn it off in the app's auth
+config, with the rest of core's fresh-auth list:
+
+```ts
+panel.auth({
+  // …
+  freshAuth: { require: { 'permissions.save': { within: '10m', methods: ['totp'] } } }, // or false
+});
+```
+
+Or here: `new PermissionsPlugin({ requireFreshAuth: { within: '5m', methods: ['totp'] } })` sets
+the options for the save (the app's `'permissions.save'` setting then does not apply), and
+`requireFreshAuth: false` turns it off.
 
 ## Disabling / uninstalling the plugin
 

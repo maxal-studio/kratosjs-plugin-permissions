@@ -8,6 +8,7 @@ import {
 	TextColumn,
 	TextInput,
 	entityUsers,
+	hashPassword,
 } from '@maxal_studio/kratosjs';
 import {
 	InMemoryHttpAdapter,
@@ -40,8 +41,8 @@ export interface TestPanel {
 	as(userId: number): Promise<TestClient>;
 	/** Create a role row (EntityManager, no hooks) and return its id. */
 	role(slug: string, permissions?: { resources?: any; pages?: any }): Promise<number>;
-	/** Create a user with a role id (or none) and return its id. */
-	user(email: string, roleId?: number | null): Promise<number>;
+	/** Create a user with a role id (or none), and a password when given, and return its id. */
+	user(email: string, roleId?: number | null, password?: string): Promise<number>;
 	close(): Promise<void>;
 }
 
@@ -61,6 +62,11 @@ export interface StartOptions {
 	plugins?: any[];
 	/** Guards (`auth({ guards })`); default: core's (a session guard `admin` on `default`). */
 	guards?: Record<string, any>;
+	/**
+	 * `auth({ freshAuth })`. Default: `'permissions.save'` turned off, so tests of other
+	 * behaviour can save as an `actingAs` client (which is never fresh).
+	 */
+	freshAuth?: Record<string, any>;
 }
 
 /** A panel over in-memory SQLite with session auth, the users entity and the plugin. */
@@ -99,6 +105,7 @@ export async function startPanel(options: StartOptions = {}): Promise<TestPanel>
 				}),
 			},
 			...(options.guards ? { guards: options.guards } : {}),
+			freshAuth: options.freshAuth ?? { require: { 'permissions.save': false } },
 		} as any)
 		.resources([...(options.userResource === false ? [] : [UserResource]), ...(options.resources ?? [])] as any);
 	options.configure?.(panel, User);
@@ -125,9 +132,13 @@ export async function startPanel(options: StartOptions = {}): Promise<TestPanel>
 			await em.flush();
 			return row.id;
 		},
-		async user(email, roleId = null) {
+		async user(email, roleId = null, password) {
 			const em = panel.getEm().fork();
-			const row: any = em.create(User, { email, ...(roleId ? { role: roleId } : {}) });
+			const row: any = em.create(User, {
+				email,
+				...(roleId ? { role: roleId } : {}),
+				...(password ? { password: await hashPassword(password) } : {}),
+			});
 			await em.flush();
 			return row.id;
 		},

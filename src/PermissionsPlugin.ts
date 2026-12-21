@@ -1,4 +1,3 @@
-import * as kratos from "@maxal_studio/kratosjs";
 import {
   Plugin,
   Panel,
@@ -14,6 +13,7 @@ import {
   getRequestContext,
   sendError,
   primaryKeyWhere,
+  requireFreshAuth,
   type DataFilterDetails,
   type DataOperation,
   type HookContext,
@@ -158,13 +158,13 @@ export interface PermissionsPluginOptions {
    */
   fixedRoles?: boolean;
   /**
-   * Saving permissions in the editor needs a fresh confirmation of the super admin's sign-in
-   * (core's `requireFreshAuth`, e.g. `{ within: '5m', methods: ['totp'] }`). `start()` fails
-   * when the installed core has no `requireFreshAuth`.
+   * Saving permissions in the editor needs a recent sign-in or confirmation of the super
+   * admin (core's `requireFreshAuth`). Default `true`: core's `'permissions.save'` action,
+   * which the app tunes or turns off in `auth({ freshAuth: { require: { 'permissions.save':
+   * … } } })`. Options (`{ within: '5m', methods: ['totp'] }`) set it here instead; `false`
+   * turns it off.
    */
-  // TODO(G2): use core's requireFreshAuth signature once it is on main, and consider
-  // making it the default (the plan lists "permissions save" in core's fresh-auth list).
-  requireFreshAuth?: boolean | { within?: string; methods?: string[] };
+  requireFreshAuth?: boolean | { within?: string | number; methods?: string[] };
 }
 
 /** Users already warned about (no role): a line per user, not per request. */
@@ -276,7 +276,7 @@ export class PermissionsPlugin extends Plugin {
     const AdminPermissions = createAdminPermissionsEntity(driver);
     entityInstance = AdminPermissions;
 
-    // Fails before anything is registered: a configured confirmation that cannot run
+    // The save route's fresh-auth step (core's requireFreshAuth checks its options here)
     const freshAuth = this.freshAuthMiddleware(panel);
 
     // Register translations
@@ -556,22 +556,14 @@ export class PermissionsPlugin extends Plugin {
   }
 
   /**
-   * The save route's fresh-auth step (`requireFreshAuth`), or none. Throws when it is asked
-   * for and the installed core has no fresh auth: a confirmation the app configured must
-   * not be skipped silently.
+   * The save route's fresh-auth step (core's `requireFreshAuth`), or none when the option
+   * is `false`. By default the action name `'permissions.save'`, so the app's
+   * `auth({ freshAuth })` settings for it apply.
    */
   private freshAuthMiddleware(panel: Panel): KratosMiddleware[] {
-    const option = this.options.requireFreshAuth;
-    if (!option) return [];
-    const requireFreshAuth = (kratos as any).requireFreshAuth;
-    if (typeof requireFreshAuth !== "function") {
-      throw new Error(
-        "[PermissionsPlugin] requireFreshAuth needs @maxal_studio/kratosjs with fresh auth (requireFreshAuth); " +
-          "upgrade it, or leave the option out.",
-      );
-    }
-    // TODO(G2): check this call against core's requireFreshAuth once G2 is merged
-    return [requireFreshAuth(panel, option === true ? {} : option)];
+    const option = this.options.requireFreshAuth ?? true;
+    if (option === false) return [];
+    return [requireFreshAuth(panel, option === true ? "permissions.save" : option)];
   }
 
   /**

@@ -37,6 +37,13 @@ KratosJs 4, stay on `4.x`.
 - **Super admin by id everywhere.** Code that compared `user.role === 'admin'` (a slug) never
   matched since roles became ids; the plugin's own checks now all go through the role record
   (configured id, or slug `admin`). Use `isSuperAdmin(user)` in your code.
+- **Saving permissions needs a recent confirmation.** The editor's save goes through core's
+  `requireFreshAuth` with the action `'permissions.save'` by default: a super admin whose sign-in
+  or last confirmation is older than 5 minutes gets `403 fresh_auth_required`, and the admin
+  panel asks them to confirm. Tune it in `auth({ freshAuth: { require: { 'permissions.save': … } } })`,
+  or turn it off with `false` there or `new PermissionsPlugin({ requireFreshAuth: false })`.
+  Scripts and tests that save as an `actingAs` user (never fresh) need one of those, or a
+  `POST /auth/confirm` first.
 - You can remove `extendUser: user => ({ role: user.role })` from your auth config: the plugin
   adds the role id itself (see Added). Keep it if you use a custom user source.
 
@@ -52,8 +59,9 @@ KratosJs 4, stay on `4.x`.
   export actions; data filtering for core 5's `'action'` and `'export'` operations.
 - `fixedRoles: true`: no role can be created, deleted or renamed, super admins included.
   (Gamnoid #37)
-- `requireFreshAuth` option for the editor's save (needs core's `requireFreshAuth`; `start()`
-  fails without it). (Gamnoid #36)
+- Fresh auth for the editor's save, on by default (core's `'permissions.save'`); the
+  `requireFreshAuth` option takes `true`, `false` or `{ within, methods }` (`within` a duration
+  string or milliseconds). (Gamnoid #36)
 - `entities(driver)`, `migrations` and `roleColumnMigration({ table })` for apps that run their
   own migrations; the role column migration matches the schema MikroORM generates on PostgreSQL,
   MySQL/MariaDB and SQLite. (Gamnoid #33)
