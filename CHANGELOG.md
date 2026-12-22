@@ -43,7 +43,9 @@ KratosJs 4, stay on `4.x`.
   panel asks them to confirm. Tune it in `auth({ freshAuth: { require: { 'permissions.save': … } } })`,
   or turn it off with `false` there or `new PermissionsPlugin({ requireFreshAuth: false })`.
   Scripts and tests that save as an `actingAs` user (never fresh) need one of those, or a
-  `POST /auth/confirm` first.
+  `POST /auth/confirm` first. **Giving a user a role** through a user resource (or creating a
+  user with one) needs the same confirmation, by the same setting: a stale super admin session
+  could otherwise make any account a super admin.
 - You can remove `extendUser: user => ({ role: user.role })` from your auth config: the plugin
   adds the role id itself (see Added). Keep it if you use a custom user source.
 

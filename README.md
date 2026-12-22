@@ -123,7 +123,9 @@ Because a create that sets a role needs a super-admin user:
   hooks. A seeder that creates users through the resource pipeline with a `role` gets `403`;
 - give the user form's `role` select no default value: with one, a user manager who isn't a
   super admin gets `403` on create unless they clear the field;
-- custom actions and relation creates that set a role must be run by a super admin.
+- custom actions and relation creates that set a role must be run by a super admin;
+- a super admin who changes a role through the resource needs a recent sign-in or
+  confirmation ([The editor's save](#the-editors-save)).
 
 Seed an admin role and link your admin user to it (`src/index.ts` start callback):
 
@@ -317,6 +319,14 @@ panel.auth({
 Or here: `new PermissionsPlugin({ requireFreshAuth: { within: '5m', methods: ['totp'] } })` sets
 the options for the save (the app's `'permissions.save'` setting then does not apply), and
 `requireFreshAuth: false` turns it off.
+
+**Giving a user a role needs the same confirmation.** A role change through a user resource
+(the role select), or a new user created with a role, by a super admin answers
+`403 fresh_auth_required` without a recent sign-in or confirmation: otherwise a stale super
+admin session could make any account a super admin while the editor's save was guarded. Other
+edits of a user, and the role resent unchanged, need none. The same setting applies
+(`'permissions.save'`, or the plugin's `requireFreshAuth`); writes from your own code outside a
+request are not checked.
 
 ## Disabling / uninstalling the plugin
 

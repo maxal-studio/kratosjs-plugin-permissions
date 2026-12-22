@@ -90,9 +90,15 @@ function roleIdOf(value: unknown): string | null {
  * - set a user's `role` on create, or change it on update;
  * - update or delete a super admin user (their password, email or account).
  * An unchanged role passes, so editing other fields with a form that resends it works.
- * Super admins may do all of these.
+ * Super admins may do all of these. A role change (or a new user with a role) also runs
+ * `confirmRoleChange` when given: the plugin passes core's fresh-auth check for
+ * `'permissions.save'`, since giving a user a role changes their permissions as much as
+ * editing the role does.
  */
-export function roleAssignmentHooks(userEntity: unknown) {
+export function roleAssignmentHooks(
+  userEntity: unknown,
+  confirmRoleChange?: () => Promise<void>,
+) {
   const loadUsers = async (ctx: HookContext) => {
     const em = (ctx.adapter as any).getEm();
     const users: any[] = [];
@@ -109,10 +115,22 @@ export function roleAssignmentHooks(userEntity: unknown) {
   };
 
   const guard = async (ctx: HookContext) => {
-    if (await isSuperAdmin(ctx.user)) return;
     const rows = (ctx.input.data ?? []).filter(
       (row: any) => row && typeof row === "object" && "role" in row,
     );
+    if (await isSuperAdmin(ctx.user)) {
+      if (confirmRoleChange && rows.length > 0 && ctx.operation !== "delete") {
+        let changes = ctx.operation === "create" && rows.some((row: any) => roleIdOf(row.role) !== null);
+        if (ctx.operation === "update") {
+          for (const existing of await loadUsers(ctx)) {
+            const current = roleIdOf(existing?.role);
+            if (rows.some((row: any) => roleIdOf(row.role) !== current)) changes = true;
+          }
+        }
+        if (changes) await confirmRoleChange();
+      }
+      return;
+    }
 
     if (ctx.operation === "create") {
       if (rows.some((row: any) => roleIdOf(row.role) !== null)) {
@@ -560,6 +578,22 @@ export class PermissionsPlugin extends Plugin {
    * is `false`. By default the action name `'permissions.save'`, so the app's
    * `auth({ freshAuth })` settings for it apply.
    */
+  /**
+   * The fresh-auth check of a role change on the user resource: the editor save's setting
+   * (`requireFreshAuth`, by default core's `'permissions.save'`). None when it is off; a write
+   * outside a request (the app's own code) is not checked.
+   */
+  private confirmRoleChange(panel: Panel): (() => Promise<void>) | undefined {
+    const option = this.options.requireFreshAuth ?? true;
+    if (option === false) return undefined;
+    return async () => {
+      const req = getRequestContext()?.request as KratosRequest | undefined;
+      const auth = panel.getAuthService?.();
+      if (!req || !auth) return;
+      await auth.assertFreshAuth(req, option === true ? "permissions.save" : option);
+    };
+  }
+
   private freshAuthMiddleware(panel: Panel): KratosMiddleware[] {
     const option = this.options.requireFreshAuth ?? true;
     if (option === false) return [];
@@ -685,7 +719,7 @@ export class PermissionsPlugin extends Plugin {
       if (this.guardedUserResources.has(registered.resourceClass)) continue;
       this.guardedUserResources.add(registered.resourceClass);
       // Every resource on the user entity: only super admins may assign roles
-      panel.registerResourceHooks(registered.resourceClass, roleAssignmentHooks(entity));
+      panel.registerResourceHooks(registered.resourceClass, roleAssignmentHooks(entity, this.confirmRoleChange(panel)));
     }
     return userEntity;
   }
