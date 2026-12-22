@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.1.0
+
+For KratosJs 5.1 (`@maxal_studio/kratosjs` and `@maxal_studio/kratosjs-react` `^5.1.0`).
+
+### Changed
+
+- The role form's two `role` fields use core's declarative `when.operation('view')` instead of function
+  conditions, so the roles pages work under an admin Content-Security-Policy without `'unsafe-eval'` (a function
+  condition is compiled in the browser with `new Function`, which such a policy refuses).
+
 ## 5.0.0
 
 For KratosJs 5 (`@maxal_studio/kratosjs` and `@maxal_studio/kratosjs-react` `^5.0.0`). For

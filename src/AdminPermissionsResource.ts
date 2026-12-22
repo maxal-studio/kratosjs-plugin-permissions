@@ -6,10 +6,10 @@ import {
 	Textarea,
 	TextColumn,
 	HiddenInput,
-	FormContext,
 	ActionHandler,
 	Action,
 	t,
+	when,
 } from '@maxal_studio/kratosjs';
 import { adminPermissionsHooks } from './adminPermissionsHooks';
 import { isSuperAdminRole } from './permissionsHelper';
@@ -41,10 +41,10 @@ export class AdminPermissionsResource extends BaseResource {
 
 	static form() {
 		return FormBuilder.make().schema([
-			HiddenInput.make('role').hidden((context: FormContext) => context.operation === 'view'),
-			TextInput.make('role')
-				.label(t('permissions:resource.fields.role'))
-				.hidden((context: FormContext) => context.operation !== 'view'),
+			// Declarative conditions: no function for the browser to compile (an admin CSP
+			// without 'unsafe-eval' refuses one)
+			HiddenInput.make('role').hidden(when.operation('view')),
+			TextInput.make('role').label(t('permissions:resource.fields.role')).visible(when.operation('view')),
 			TextInput.make('name').label(t('permissions:resource.fields.name')).required().min(2).max(100),
 			Textarea.make('description')
 				.label(t('permissions:resource.fields.description'))
