@@ -45,6 +45,23 @@ class OrderResource extends BaseResource {
 	}
 }
 
+/** A table without export actions: the plain export (no action name) runs as 'export'. */
+const Note = new EntitySchema<any>({
+	name: 'Note',
+	properties: { id: { type: 'number', primary: true, autoincrement: true }, title: { type: 'string' } } as any,
+});
+
+class NoteResource extends BaseResource {
+	static slug = 'notes';
+	static entity = Note;
+	static form() {
+		return FormBuilder.make().schema([TextInput.make('title')]);
+	}
+	static table() {
+		return TableBuilder.make().columns([TextColumn.make('title')]);
+	}
+}
+
 class ReportsPage extends Page {
 	static slug = 'reports';
 	static label = 'Reports';
@@ -70,8 +87,8 @@ const roles: Record<string, number> = {};
 
 beforeAll(async () => {
 	app = await startPanel({
-		resources: [OrderResource],
-		entities: [Order],
+		resources: [OrderResource, NoteResource],
+		entities: [Order, Note],
 		configure: panel => {
 			panel.pages([ReportsPage]);
 			panel.registerExporter('csv', rows => ({
@@ -84,8 +101,11 @@ beforeAll(async () => {
 	const grants: Record<string, any> = {
 		reader: { orders: read },
 		refunder: { orders: { ...read, actions: ['refund'] } },
-		exporter: { orders: { ...read, export: true } },
-		namedExport: { orders: { ...read, actions: ['export', 'exportCsv', 'exportCsvSelected'] } },
+		exporter: { orders: { ...read, export: true }, notes: { ...read, export: true } },
+		namedExport: {
+			orders: { ...read, actions: ['export', 'exportCsv', 'exportCsvSelected'] },
+			notes: { ...read, actions: ['export'] },
+		},
 	};
 	for (const [slug, resources] of Object.entries(grants)) {
 		roles[slug] = await app.role(slug, { resources });
@@ -117,7 +137,13 @@ describe("'action' records", () => {
 describe("'export' needs the resource's export grant", () => {
 	it('export: true exports, through the plain export and the export actions', async () => {
 		const client = await app.as(users.exporter);
-		expect((await client.post<any>('/orders/export', { format: 'csv' })).status).toBe(200);
+		// The plain export of a table without export actions runs as 'export'
+		expect((await client.post<any>('/notes/export', { format: 'csv' })).status).toBe(200);
+		// A table with export actions for the format needs the action's name (core 5.0: a plain
+		// export would skip their conditions and fresh auth): a malformed request, whatever the grant
+		const plain = await client.post<any>('/orders/export', { format: 'csv' });
+		expect(plain.status).toBe(400);
+		expect(plain.body.code).toBe('export_action_required');
 		expect((await client.post<any>('/orders/export', { format: 'csv', action: 'exportCsv' })).status).toBe(200);
 		const selected = await client.post<any>('/orders/export', {
 			format: 'csv',
@@ -129,8 +155,15 @@ describe("'export' needs the resource's export grant", () => {
 
 	it('naming the export actions without export: true does not export', async () => {
 		const client = await app.as(users.namedExport);
-		expect((await client.post<any>('/orders/export', { format: 'csv' })).status).toBe(403);
+		// 'export' named in actions is no grant: the plain export of a table without export actions
+		expect((await client.post<any>('/notes/export', { format: 'csv' })).status).toBe(403);
 		expect((await client.post<any>('/orders/export', { format: 'csv', action: 'exportCsv' })).status).toBe(403);
+		expect(
+			(await client.post<any>('/orders/export', { format: 'csv', action: 'exportCsvSelected', recordIds: [orderId] }))
+				.status,
+		).toBe(403);
+		// Without an action name the request is refused before any grant is looked at
+		expect((await client.post<any>('/orders/export', { format: 'csv' })).status).toBe(400);
 	});
 
 	it("the data filter refuses 'export' rows without the grant", async () => {

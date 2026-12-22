@@ -12,7 +12,9 @@ KratosJs 4, stay on `4.x`.
 - **Exports need `export: true`.** A resource's `export` grant (with `access` and `read`) now
   decides core's plain export and every export action (an action that `exportsTo(format)`, such
   as the CSV plugin's `exportCsv` and `exportCsvSelected`). Naming those actions in `actions` no
-  longer grants them: give roles that export `export: true`.
+  longer grants them: give roles that export `export: true`. A table with export actions for
+  the format is exported only through them: core 5.0 answers a plain export of it (no `action`)
+  with `400 export_action_required`.
 - **Row and bulk actions need only `read` and the action.** Core 5 checks an action's records as
   the `'action'` operation (it was `'update'`): a role no longer needs `update` to run a granted
   action. An action declared `.writes()` still needs `update`. Drop `update` from roles that only

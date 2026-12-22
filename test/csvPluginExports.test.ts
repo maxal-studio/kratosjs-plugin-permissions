@@ -7,7 +7,8 @@ import { startPanel, type TestPanel } from './panel';
  * The CSV plugin adds its `exportCsv` / `exportCsvSelected` actions to every table through
  * `TableBuilder.configureUsing()`, not in the resource's `table()`. A 4.x role that named them
  * in `actions` (how exports were granted before 5.0) must not export: the export grant decides,
- * over HTTP, for the plain export and both actions. An export sends only the role's columns
+ * over HTTP, for both actions (core 5.0 refuses a plain export of such a table with 400
+ * `export_action_required`: the action's name is required). An export sends only the role's columns
  * and the rows the resource's `scope` hook lets the user reach.
  */
 const Invoice = new EntitySchema<any>({
@@ -89,7 +90,9 @@ describe("the CSV plugin's export actions follow the export grant", () => {
 				})
 			).status,
 		];
-		expect(statuses).toEqual([403, 403, 403]);
+		// The plain export (no action name) of a table with export actions is malformed in core 5.0
+		// (400 export_action_required, before any grant is looked at); both actions are refused (403)
+		expect(statuses).toEqual([400, 403, 403]);
 		const schema = await client.get<any>('/invoices/schema/table');
 		expect([...(schema.body.schema?.headerActions ?? []), ...(schema.body.schema?.bulkActions ?? [])]).toEqual([]);
 	});

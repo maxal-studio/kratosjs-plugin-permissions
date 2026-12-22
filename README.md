@@ -253,7 +253,10 @@ Exporting needs `export: true` (with `access` and `read`). It covers core's plai
 `POST /:slug/export` and every **export action**, an action that `exportsTo(format)`, such as
 the CSV plugin's **Export** and **Export selected**: the role sees and runs them with the
 grant, and naming them in `actions` does not grant them. The rows exported follow the role's
-columns. The editor shows an **Export** toggle for tables that have export actions.
+columns. The editor shows an **Export** toggle for tables that have export actions. A table
+with export actions for a format is exported through one of them (`{ format, action }`): core
+5.0 answers a plain export of it (no `action`) with `400 export_action_required`, whatever the
+grant; the plain export is for tables without export actions.
 
 ### Widgets
 
